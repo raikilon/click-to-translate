@@ -11,9 +11,24 @@ spring:
       ddl-auto: validate
   security:
     oauth2:
+      client:
+        provider:
+          keycloak:
+            token-uri: replace-this-in-profile
+        registration:
+          lemmatizer:
+            provider: keycloak
+            authorization-grant-type: client_credentials
+            client-id: replace-this-in-profile
+            client-secret: replace-this-in-profile
+            scope: lemmatize
       resourceserver:
         jwt:
           issuer-uri: replace-this-in-profile
 deepl:
   auth-key: replace-this-in-profile
+lemmatizer:
+  base-url: replace-this-in-profile
+  connect-timeout: 2s
+  read-timeout: 5s
 

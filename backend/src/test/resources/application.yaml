@@ -1,4 +1,17 @@
 spring:
+  security:
+    oauth2:
+      client:
+        provider:
+          keycloak:
+            token-uri: http://localhost/realms/test/protocol/openid-connect/token
+        registration:
+          lemmatizer:
+            provider: keycloak
+            authorization-grant-type: client_credentials
+            client-id: test-client
+            client-secret: test-secret
+            scope: lemmatize
   datasource:
     url: jdbc:h2:mem:clicktotranslate
     driver-class-name: org.h2.Driver
@@ -7,3 +20,5 @@ spring:
   jpa:
     hibernate:
       ddl-auto: none
+lemmatizer:
+  base-url: http://localhost:8000
