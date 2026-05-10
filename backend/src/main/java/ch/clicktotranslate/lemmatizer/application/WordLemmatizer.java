@@ -20,7 +20,7 @@ public class WordLemmatizer {
 	}
 
 	public void lemmatize(TranslatedSegmentBundle segmentBundle) {
-		String lemmatizedWord = lemmatizer.lemmatize(segmentBundle.word());
+		String lemmatizedWord = lemmatizer.lemmatize(segmentBundle.word(), segmentBundle.sourceLanguage());
 		String lemmatizedWordTranslation = translateText(lemmatizedWord, segmentBundle.sourceLanguage(),
 				segmentBundle.targetLanguage(), segmentBundle.sentence());
 

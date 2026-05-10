@@ -1,6 +1,7 @@
 package ch.clicktotranslate.lemmatizer;
 
 import ch.clicktotranslate.segment.domain.SegmentBundleCreatedEvent;
+import ch.clicktotranslate.lemmatizer.application.Lemmatizer;
 import ch.clicktotranslate.lemmatizer.domain.SegmentBundleLemmatizedEvent;
 import ch.clicktotranslate.translation.infrastructure.TextToTranslateDto;
 import ch.clicktotranslate.translation.infrastructure.TextTranslationFacade;
@@ -21,6 +22,9 @@ class SegmentBundleLemmatizationModuleTest {
 
 	@MockitoBean
 	private TextTranslationFacade textTranslationFacade;
+
+	@MockitoBean
+	private Lemmatizer lemmatizer;
 
 	@Test
 	void givenTranslatedSegmentBundleEvent_whenLemmatize_thenPublishesLemmatizedEventAndCallsTranslationFacadeOnce(
@@ -70,10 +74,12 @@ class SegmentBundleLemmatizationModuleTest {
 				sourceLanguage, targetLanguage, occurredAt);
 
 		private void givenTranslation() {
+			given(lemmatizer.lemmatize(word, sourceLanguage)).willReturn(lemmatizedWord);
 			given(textTranslationFacade.translate(translationRequest)).willReturn(lemmatizedWordTranslation);
 		}
 
 		private void verifyTranslationCall() {
+			verify(lemmatizer, times(1)).lemmatize(word, sourceLanguage);
 			verify(textTranslationFacade, times(1)).translate(translationRequest);
 		}
 

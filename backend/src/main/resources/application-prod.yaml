@@ -5,8 +5,21 @@ spring:
     password: ${SPRING_DATASOURCE_PASSWORD}
   security:
     oauth2:
+      client:
+        provider:
+          keycloak:
+            token-uri: ${SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_KEYCLOAK_TOKEN_URI}
+        registration:
+          lemmatizer:
+            provider: keycloak
+            authorization-grant-type: client_credentials
+            client-id: ${SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_LEMMATIZER_CLIENT_ID}
+            client-secret: ${SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_LEMMATIZER_CLIENT_SECRET}
+            scope: lemmatize
       resourceserver:
         jwt:
           issuer-uri: ${SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI}
 deepl:
   auth-key: ${DEEPL_AUTH_KEY}
+lemmatizer:
+  base-url: ${LEMMATIZER_BASE_URL}

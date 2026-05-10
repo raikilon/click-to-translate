@@ -8,6 +8,17 @@ spring:
       ddl-auto: update
   security:
     oauth2:
+      client:
+        provider:
+          keycloak:
+            token-uri: http://localhost:8081/realms/click-to-translate/protocol/openid-connect/token
+        registration:
+          lemmatizer:
+            provider: keycloak
+            authorization-grant-type: client_credentials
+            client-id: click-to-translate-backend
+            client-secret: click-to-translate-backend-secret
+            scope: lemmatize
       resourceserver:
         jwt:
           issuer-uri: http://localhost:8081/realms/click-to-translate
@@ -16,4 +27,6 @@ logging:
     org.springframework.modulith: DEBUG
 deepl:
   auth-key: ${DEEPL_AUTH_KEY}
+lemmatizer:
+  base-url: http://localhost:8000
 

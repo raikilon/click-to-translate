@@ -2,6 +2,7 @@ package ch.clicktotranslate.segment;
 
 import ch.clicktotranslate.auth.UserId;
 import ch.clicktotranslate.auth.UserProvider;
+import ch.clicktotranslate.lemmatizer.application.Lemmatizer;
 import ch.clicktotranslate.segment.domain.SegmentBundleCreatedEvent;
 import ch.clicktotranslate.segment.infrastructure.LanguageDto;
 import ch.clicktotranslate.segment.infrastructure.SegmentBundleDto;
@@ -51,6 +52,9 @@ class SegmentToVocabularyIntegrationTest {
 
 	@MockitoBean
 	private TextTranslationFacade textTranslationFacade;
+
+	@MockitoBean
+	private Lemmatizer lemmatizer;
 
 	@MockitoBean
 	private UserProvider userProvider;
@@ -104,7 +108,7 @@ class SegmentToVocabularyIntegrationTest {
 			.matching(context::segmentCreatedEventMatches)
 			.toArriveAndVerify((event, response) -> assertThat(response).isEqualTo(context.expectedSegmentResponse()));
 
-		verify(textTranslationFacade, timeout(3000).times(1)).translate(context.lemmatizerWordTranslationRequest());
+		verify(lemmatizer, timeout(3000).times(1)).lemmatize(context.word(), context.sourceLanguage());
 		assertThat(context.entriesByUser()).isEmpty();
 
 		context.verifySegmentTranslationCalls();
@@ -146,6 +150,10 @@ class SegmentToVocabularyIntegrationTest {
 		private final TextToTranslateDto lemmatizerWordTranslationRequest = new TextToTranslateDto(lemmatizedWord,
 				ch.clicktotranslate.translation.infrastructure.LanguageDto.DE,
 				ch.clicktotranslate.translation.infrastructure.LanguageDto.EN, sentence);
+
+		private String word() {
+			return word;
+		}
 
 		private SegmentBundleDto segmentBundle() {
 			return segmentBundle;
@@ -200,6 +208,7 @@ class SegmentToVocabularyIntegrationTest {
 		}
 
 		private void givenSuccessfulTranslations() {
+			given(lemmatizer.lemmatize(word, sourceLanguage)).willReturn(lemmatizedWord);
 			given(textTranslationFacade.translate(segmentWordTranslationRequest)).willReturn(segmentWordTranslation);
 			given(textTranslationFacade.translate(segmentSentenceTranslationRequest)).willReturn(sentenceTranslation);
 			given(textTranslationFacade.translate(lemmatizerWordTranslationRequest))
@@ -207,19 +216,20 @@ class SegmentToVocabularyIntegrationTest {
 		}
 
 		private void givenSegmentTranslationsButFailLemmatizer() {
+			given(lemmatizer.lemmatize(word, sourceLanguage)).willThrow(new IllegalStateException("lemmatizer failed"));
 			given(textTranslationFacade.translate(segmentWordTranslationRequest)).willReturn(segmentWordTranslation);
 			given(textTranslationFacade.translate(segmentSentenceTranslationRequest)).willReturn(sentenceTranslation);
-			given(textTranslationFacade.translate(lemmatizerWordTranslationRequest))
-				.willThrow(new IllegalStateException("lemmatizer failed"));
 		}
 
 		private void verifyAllTranslationCalls() {
+			verify(lemmatizer, timeout(3000).times(1)).lemmatize(word, sourceLanguage);
 			verify(textTranslationFacade, times(1)).translate(segmentWordTranslationRequest);
 			verify(textTranslationFacade, times(1)).translate(segmentSentenceTranslationRequest);
 			verify(textTranslationFacade, timeout(3000).times(1)).translate(lemmatizerWordTranslationRequest);
 		}
 
 		private void verifySegmentTranslationCalls() {
+			verify(lemmatizer, timeout(3000).times(1)).lemmatize(word, sourceLanguage);
 			verify(textTranslationFacade, times(1)).translate(segmentWordTranslationRequest);
 			verify(textTranslationFacade, times(1)).translate(segmentSentenceTranslationRequest);
 		}

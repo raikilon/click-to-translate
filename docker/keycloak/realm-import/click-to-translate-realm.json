@@ -72,6 +72,40 @@
           }
         }
       ]
+    },
+    {
+      "clientId": "click-to-translate-backend",
+      "name": "Click to Translate Backend",
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "bearerOnly": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": false,
+      "secret": "click-to-translate-backend-secret",
+      "defaultClientScopes": [
+        "basic",
+        "lemmatize"
+      ],
+      "optionalClientScopes": [],
+      "protocolMappers": [
+        {
+          "name": "client roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-client-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "multivalued": "true",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "resource_access.${client_id}.roles",
+            "jsonType.label": "String"
+          }
+        }
+      ]
     }
   ],
   "clientScopes": [
@@ -88,6 +122,11 @@
     {
       "name": "vocabulary",
       "description": "Access to vocabulary endpoints",
+      "protocol": "openid-connect"
+    },
+    {
+      "name": "lemmatize",
+      "description": "Access to lemmatizer service endpoints",
       "protocol": "openid-connect"
     }
   ],
