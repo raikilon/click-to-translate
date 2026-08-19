@@ -1,40 +1,5 @@
-component: backend
-fullnameOverride: click-to-translate-backend
 container:
   port: 8080
-  environment:
-    SPRING_PROFILES_ACTIVE:
-      value: prod
-    SPRING_DATASOURCE_URL:
-      secretKeyRef:
-        name: click-to-translate-runtime
-        key: database-url
-    SPRING_DATASOURCE_USERNAME:
-      secretKeyRef:
-        name: click-to-translate-runtime
-        key: database-username
-    SPRING_DATASOURCE_PASSWORD:
-      secretKeyRef:
-        name: click-to-translate-runtime
-        key: database-password
-    SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_KEYCLOAK_TOKEN_URI:
-      value: ""
-      required: true
-    SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_LEMMATIZER_CLIENT_ID:
-      value: click-to-translate-backend
-    SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_LEMMATIZER_CLIENT_SECRET:
-      secretKeyRef:
-        name: click-to-translate-runtime
-        key: backend-lemmatizer-client-secret
-    SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI:
-      value: ""
-      required: true
-    DEEPL_AUTH_KEY:
-      secretKeyRef:
-        name: click-to-translate-runtime
-        key: deepl-auth-key
-    LEMMATIZER_BASE_URL:
-      value: http://click-to-translate-lemmatizer:8000
   volumeMounts:
     - name: tmp
       mountPath: /tmp

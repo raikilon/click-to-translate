@@ -4,7 +4,7 @@
 
 This repository owns application source code, Dockerfiles, component verification, immutable container images, extension packages, and the source-owned deployment values for each component. It does not own the shared Kubernetes templates, cluster credentials, environment hostnames, private environment overlays, preview dependencies, integration deployment, or production promotion.
 
-The private `click-to-translate-infrastructure` repository owns OpenTofu, the reusable microservice chart, environment overlays, preview lifecycle, integration delivery, production approval, and cluster access. Application workflows communicate with it through authenticated repository dispatch events.
+The private `click-to-translate-infrastructure` repository owns OpenTofu, the reusable microservice chart, common component deployment values, environment overlays, preview lifecycle, integration delivery, production approval, and cluster access. Application workflows communicate with it through authenticated repository dispatch events.
 
 Runtime credentials remain in Infomaniak Barbican and Kubernetes Secrets. Neither repository stores secret values in Helm values.
 
@@ -17,14 +17,15 @@ Each deployable component owns one values contract beside its source:
 - `lemmatizer-service/helm/values.yaml`
 - `web-app/helm/values.yaml`
 
-These files describe behavior coupled to the application version: ports, environment variable names and secret references, health probes, baseline resources, volume mounts, and ingress paths. They contain no Helm templates and no environment-specific hostnames or credentials.
+These files contain only behavior coupled to the application artifact: ports, health probes, baseline resources, required filesystem mounts, and ingress paths. Environment variables, Kubernetes Secret bindings, internal service addresses, component release names, image-pull settings, replicas, scaling policy, and public hosts remain in the private repository.
 
 The private repository merges the values in this order:
 
 1. Shared microservice chart defaults.
 2. The component values file from the exact application commit.
-3. The private overlay for preview, integration, or production.
-4. The immutable image digest and release-specific dynamic values.
+3. The private common deployment values for that component.
+4. The private overlay for preview, integration, or production.
+5. The immutable image digest and release-specific dynamic values.
 
 Each component remains an independent Helm release. A normal release upgrades only the components listed in its release manifest, while a preview deploys all four components so unchanged services are available for end-to-end tests.
 
@@ -62,6 +63,6 @@ GHCR stores container images. Workflow artifacts store reports and temporary met
 
 ## Promotion and rollback
 
-Production promotion runs only in the private repository. After integration tests pass, the private workflow records the exact application commit, values hashes, image digests, infrastructure commit, shared-chart tree, and environment-overlay trees.
+Production promotion runs only in the private repository. After integration tests pass, the private workflow records the exact application commit, values hashes, image digests, infrastructure commit, shared-chart tree, common-component-values tree, and environment-overlay trees.
 
 Manual production promotion checks out those recorded application and infrastructure revisions. A rollback selects an earlier integration-verified version and does not rebuild artifacts. Database migrations must remain backward compatible or use a separately reviewed restore or forward-fix procedure.

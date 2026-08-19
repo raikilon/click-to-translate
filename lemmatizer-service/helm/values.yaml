@@ -1,18 +1,5 @@
-component: lemmatizer
-fullnameOverride: click-to-translate-lemmatizer
 container:
   port: 8000
-  environment:
-    KEYCLOAK_ISSUER:
-      value: ""
-      required: true
-    KEYCLOAK_JWKS_URL:
-      value: ""
-      required: true
-    KEYCLOAK_REQUIRED_SCOPE:
-      value: lemmatize
-    KEYCLOAK_REQUIRED_AZP:
-      value: click-to-translate-backend
   volumeMounts:
     - name: tmp
       mountPath: /tmp

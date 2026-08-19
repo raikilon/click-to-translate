@@ -60,4 +60,4 @@ runs:
           lemmatizer) values=lemmatizer-service/helm/values.yaml ;;
           web) values=web-app/helm/values.yaml ;;
         esac
-        ruby -e 'require "yaml"; values = YAML.safe_load_file(ARGV[0], aliases: false); abort unless values.fetch("component") == ARGV[1]' "$values" "$COMPONENT"
+        ruby -e 'require "yaml"; allowed = {"container" => %w[port command args volumeMounts], "service" => %w[port], "probes" => %w[liveness readiness], "resources" => %w[requests limits], "volumes" => nil, "ingress" => %w[paths]}; values = YAML.safe_load_file(ARGV[0], aliases: false); abort unless values.is_a?(Hash) && (values.keys - allowed.keys).empty?; values.each { |section, contents| keys = allowed.fetch(section); abort unless keys.nil? || contents.is_a?(Hash) && (contents.keys - keys).empty? }' "$values"

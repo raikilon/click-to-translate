@@ -1,8 +1,5 @@
-component: web
-fullnameOverride: click-to-translate-web
 container:
   port: 8080
-  environment: {}
   volumeMounts:
     - name: tmp
       mountPath: /tmp
