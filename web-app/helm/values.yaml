@@ -1,0 +1,47 @@
+fullnameOverride: click-to-translate-web
+imagePullSecrets: []
+image:
+  repository: ghcr.io/example/click-to-translate-web
+  tag: latest
+  digest: ""
+  pullPolicy: IfNotPresent
+replicaCount: 2
+port: 8080
+podAnnotations: {}
+podLabels: {}
+serviceAccount:
+  create: true
+  name: ""
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+  readOnlyRootFilesystem: true
+resources:
+  requests:
+    cpu: 25m
+    memory: 32Mi
+  limits:
+    cpu: 250m
+    memory: 128Mi
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 75
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+ingress:
+  enabled: true
+  className: nginx
+  annotations: {}
+  host: translate.example.invalid
+  tls:
+    enabled: true
+    secretName: click-to-translate-tls

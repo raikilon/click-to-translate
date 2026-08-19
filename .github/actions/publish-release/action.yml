@@ -1,0 +1,42 @@
+name: Publish application release
+description: Publish the immutable manifest, component charts, and extension artifacts
+inputs:
+  version:
+    description: Release version
+    required: true
+  include-extension:
+    description: Include browser extension artifacts
+    required: true
+  token:
+    description: GitHub release token
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+      with:
+        name: release-${{ inputs.version }}
+        path: release
+    - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+      with:
+        pattern: helm-chart-*-${{ inputs.version }}
+        path: release
+        merge-multiple: true
+    - if: inputs.include-extension == 'true'
+      uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+      with:
+        name: browser-extension-${{ inputs.version }}
+        path: release
+    - shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        tag="v${VERSION}"
+        if ! gh release view "$tag" > /dev/null 2>&1; then
+          gh release create "$tag" \
+            --target "$GITHUB_SHA" \
+            --title "$tag" \
+            --notes "Immutable application artifacts awaiting integration deployment."
+        fi
+        gh release upload "$tag" release/* --clobber

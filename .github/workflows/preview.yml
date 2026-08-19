@@ -1,4 +1,4 @@
-name: pull request preview
+name: preview_artifacts
 
 on:
   pull_request:
@@ -13,7 +13,7 @@ permissions:
   packages: write
 
 concurrency:
-  group: preview-${{ github.event.pull_request.number }}
+  group: preview-artifacts-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
@@ -23,6 +23,7 @@ jobs:
     outputs:
       image_matrix: ${{ steps.detect.outputs.image-matrix }}
       has_images: ${{ steps.detect.outputs.has-images }}
+      components: ${{ steps.detect.outputs.components }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -52,18 +53,12 @@ jobs:
           retention-days: 7
           token: ${{ secrets.GITHUB_TOKEN }}
 
-  deploy:
+  dispatch:
     needs:
       - changes
       - images
-    if: always() && needs.changes.result == 'success' && (needs.images.result == 'success' || needs.images.result == 'skipped')
-    environment:
-      name: preview
-      url: https://pr-${{ github.event.pull_request.number }}.${{ vars.PREVIEW_DOMAIN }}
+    if: always() && needs.changes.outputs.has_images == 'true' && needs.changes.result == 'success' && needs.images.result == 'success'
     runs-on: ubuntu-latest
-    env:
-      NAMESPACE: preview-pr-${{ github.event.pull_request.number }}
-      PREVIEW_HOST: pr-${{ github.event.pull_request.number }}.${{ vars.PREVIEW_DOMAIN }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
@@ -79,65 +74,56 @@ jobs:
           path: images
           merge-multiple: true
       - uses: ./.github/actions/resolve-images
-      - uses: ./.github/actions/install-helm
-      - uses: ./.github/actions/setup-kubernetes
-        with:
-          kubeconfig-base64: ${{ secrets.KUBECONFIG_BASE64 }}
-          namespace: ${{ env.NAMESPACE }}
-          create-namespace: "true"
-          ghcr-username: ${{ secrets.GHCR_PULL_USERNAME }}
-          ghcr-token: ${{ secrets.GHCR_PULL_TOKEN }}
-      - uses: ./.github/actions/configure-preview
-        with:
-          namespace: ${{ env.NAMESPACE }}
-          host: ${{ env.PREVIEW_HOST }}
-          pull-request-number: ${{ github.event.pull_request.number }}
-          backend-lemmatizer-client-secret: ${{ secrets.BACKEND_LEMMATIZER_CLIENT_SECRET }}
-          deepl-auth-key: ${{ secrets.DEEPL_AUTH_KEY }}
-          keycloak-issuer: ${{ vars.PREVIEW_KEYCLOAK_ISSUER }}
-          keycloak-provisioner-secret: ${{ secrets.KEYCLOAK_PREVIEW_PROVISIONER_CLIENT_SECRET }}
-      - uses: ./.github/actions/deploy-preview
-        with:
-          namespace: ${{ env.NAMESPACE }}
-          host: ${{ env.PREVIEW_HOST }}
-          pull-request-number: ${{ github.event.pull_request.number }}
-          keycloak-issuer: ${{ vars.PREVIEW_KEYCLOAK_ISSUER }}
-      - uses: ./.github/actions/run-e2e
-        with:
-          base-url: https://${{ env.PREVIEW_HOST }}
-      - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: preview-e2e-${{ github.event.pull_request.number }}-${{ github.sha }}
-          path: web-app/playwright-report
-          retention-days: 7
-          if-no-files-found: ignore
-      - if: failure()
+      - env:
+          COMPONENTS: ${{ needs.changes.outputs.components }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          kubectl --namespace "$NAMESPACE" get all
-          kubectl --namespace "$NAMESPACE" get events --sort-by=.lastTimestamp
+          jq --null-input \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg sha "$HEAD_SHA" \
+            --argjson pullRequest "$PR_NUMBER" \
+            --argjson components "$COMPONENTS" \
+            --arg backendImage "$BACKEND_IMAGE" --arg backendDigest "$BACKEND_DIGEST" \
+            --arg gatewayImage "$GATEWAY_IMAGE" --arg gatewayDigest "$GATEWAY_DIGEST" \
+            --arg lemmatizerImage "$LEMMATIZER_IMAGE" --arg lemmatizerDigest "$LEMMATIZER_DIGEST" \
+            --arg webImage "$WEB_IMAGE" --arg webDigest "$WEB_DIGEST" \
+            '{repository: $repository, sha: $sha, pull_request: $pullRequest, components: $components, images: [
+              {component: "backend", image: $backendImage, digest: $backendDigest},
+              {component: "gateway", image: $gatewayImage, digest: $gatewayDigest},
+              {component: "lemmatizer", image: $lemmatizerImage, digest: $lemmatizerDigest},
+              {component: "web", image: $webImage, digest: $webDigest}
+            ]}' > deployment-payload.json
+      - run: |
+          jq --slurpfile payload deployment-payload.json \
+            '{event_type: "preview_requested", client_payload: $payload[0]}' \
+            > deployment-request.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: deployment-request-${{ github.run_id }}
+          path: deployment-request.json
+          retention-days: 7
+          if-no-files-found: error
 
   cleanup:
-    if: always() && github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
-    environment: preview
+    if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    env:
-      NAMESPACE: preview-pr-${{ github.event.pull_request.number }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          jq --null-input \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --argjson pullRequest "$PR_NUMBER" \
+            '{repository: $repository, pull_request: $pullRequest}' > deployment-payload.json
+      - run: |
+          jq --slurpfile payload deployment-payload.json \
+            '{event_type: "preview_cleanup_requested", client_payload: $payload[0]}' \
+            > deployment-request.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          path: .automation
-      - if: always()
-        uses: ./.automation/.github/actions/setup-kubernetes
-        with:
-          kubeconfig-base64: ${{ secrets.KUBECONFIG_BASE64 }}
-          namespace: ${{ env.NAMESPACE }}
-      - if: always()
-        uses: ./.automation/.github/actions/install-helm
-      - if: always()
-        uses: ./.automation/.github/actions/cleanup-preview
-        with:
-          namespace: ${{ env.NAMESPACE }}
-          pull-request-number: ${{ github.event.pull_request.number }}
-          keycloak-issuer: ${{ vars.PREVIEW_KEYCLOAK_ISSUER }}
-          keycloak-provisioner-secret: ${{ secrets.KEYCLOAK_PREVIEW_PROVISIONER_CLIENT_SECRET }}
+          name: deployment-request-${{ github.run_id }}
+          path: deployment-request.json
+          retention-days: 7
+          if-no-files-found: error

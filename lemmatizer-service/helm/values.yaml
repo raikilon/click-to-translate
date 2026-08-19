@@ -1,0 +1,45 @@
+fullnameOverride: click-to-translate-lemmatizer
+imagePullSecrets: []
+image:
+  repository: ghcr.io/example/click-to-translate-lemmatizer
+  tag: latest
+  digest: ""
+  pullPolicy: IfNotPresent
+replicaCount: 2
+port: 8000
+podAnnotations: {}
+podLabels: {}
+serviceAccount:
+  create: true
+  name: ""
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+  readOnlyRootFilesystem: true
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 75
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+configuration:
+  keycloak:
+    issuerUrl: https://auth.example.invalid/realms/click-to-translate
+    jwksUrl: https://auth.example.invalid/realms/click-to-translate/protocol/openid-connect/certs
+    requiredScope: lemmatize
+    requiredClientId: click-to-translate-backend

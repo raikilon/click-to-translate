@@ -28,9 +28,11 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       image_matrix: ${{ steps.detect.outputs.image-matrix }}
+      component_matrix: ${{ steps.detect.outputs.component-matrix }}
+      components: ${{ steps.detect.outputs.components }}
       has_images: ${{ steps.detect.outputs.has-images }}
+      has_components: ${{ steps.detect.outputs.has-components }}
       web: ${{ steps.detect.outputs.web }}
-      helm: ${{ steps.detect.outputs.helm }}
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -69,6 +71,22 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           attest: "true"
 
+  charts:
+    needs: changes
+    if: needs.changes.outputs.has_components == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.changes.outputs.component_matrix) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: ./.github/actions/package-helm
+        with:
+          component: ${{ matrix.component }}
+          chart: ${{ matrix.chart }}
+          version: ${{ needs.changes.outputs.version }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+
   extension:
     needs: changes
     if: needs.changes.outputs.web == 'true'
@@ -80,43 +98,14 @@ jobs:
           version: ${{ needs.changes.outputs.version }}
           api-base-url: ${{ vars.EXTENSION_API_BASE_URL }}
 
-  helm:
-    needs: changes
-    if: needs.changes.outputs.helm == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - uses: ./.github/actions/package-helm
-        with:
-          version: ${{ needs.changes.outputs.version }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-  release-metadata:
+  release:
     needs:
       - changes
       - images
+      - charts
       - extension
-      - helm
-    if: always() && needs.changes.result == 'success' && (needs.images.result == 'success' || needs.images.result == 'skipped') && (needs.extension.result == 'success' || needs.extension.result == 'skipped') && (needs.helm.result == 'success' || needs.helm.result == 'skipped')
+    if: always() && needs.changes.outputs.has_components == 'true' && needs.changes.result == 'success' && needs.images.result == 'success' && needs.charts.result == 'success' && (needs.extension.result == 'success' || needs.extension.result == 'skipped')
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - uses: ./.github/actions/create-release-metadata
-        with:
-          version: ${{ needs.changes.outputs.version }}
-          has-images: ${{ needs.changes.outputs.has_images }}
-
-  integration:
-    needs:
-      - changes
-      - release-metadata
-    if: github.ref == 'refs/heads/main' && needs.release-metadata.result == 'success'
-    environment:
-      name: integration
-      url: https://${{ vars.INTEGRATION_HOST }}
-    runs-on: ubuntu-latest
-    env:
-      NAMESPACE: click-to-translate-integration
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
@@ -125,44 +114,29 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
-      - if: needs.changes.outputs.has_images == 'true'
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
         with:
           pattern: image-*-${{ github.sha }}
           path: images
           merge-multiple: true
       - uses: ./.github/actions/resolve-images
-      - uses: ./.github/actions/install-helm
-      - uses: ./.github/actions/setup-kubernetes
+      - uses: ./.github/actions/create-release-metadata
         with:
-          kubeconfig-base64: ${{ secrets.KUBECONFIG_BASE64 }}
-          namespace: ${{ env.NAMESPACE }}
-          ghcr-username: ${{ secrets.GHCR_PULL_USERNAME }}
-          ghcr-token: ${{ secrets.GHCR_PULL_TOKEN }}
-      - uses: ./.github/actions/deploy-environment
-        with:
-          namespace: ${{ env.NAMESPACE }}
-          host: ${{ vars.INTEGRATION_HOST }}
-          keycloak-issuer: ${{ vars.INTEGRATION_KEYCLOAK_ISSUER }}
-          redis-host: ${{ vars.INTEGRATION_REDIS_HOST }}
-          redis-port: ${{ vars.INTEGRATION_REDIS_PORT }}
-          redis-ssl-enabled: ${{ vars.INTEGRATION_REDIS_SSL_ENABLED }}
-          chrome-extension-origin: ${{ vars.CHROME_EXTENSION_ORIGIN }}
-          firefox-extension-origin: ${{ vars.FIREFOX_EXTENSION_ORIGIN }}
-          fourth-origin: ${{ vars.PREVIEW_ORIGIN }}
-          tls-secret: click-to-translate-integration-tls
-      - uses: ./.github/actions/run-e2e
-        with:
-          base-url: https://${{ vars.INTEGRATION_HOST }}
-      - uses: ./.github/actions/publish-promotion
+          version: ${{ needs.changes.outputs.version }}
+          components: ${{ needs.changes.outputs.components }}
+      - uses: ./.github/actions/publish-release
         with:
           version: ${{ needs.changes.outputs.version }}
           include-extension: ${{ needs.changes.outputs.web }}
           token: ${{ secrets.GITHUB_TOKEN }}
-      - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - env:
+          VERSION: ${{ needs.changes.outputs.version }}
+        run: |
+          jq --arg repository "$GITHUB_REPOSITORY" '. + {repository: $repository}' \
+            "release/release-${VERSION}.json" > deployment-payload.json
+      - uses: ./.github/actions/dispatch-deployment
         with:
-          name: integration-e2e-${{ needs.changes.outputs.version }}
-          path: web-app/playwright-report
-          retention-days: 30
-          if-no-files-found: ignore
+          repository: ${{ vars.DEPLOYMENT_REPOSITORY }}
+          event-type: integration_requested
+          payload-file: deployment-payload.json
+          token: ${{ secrets.DEPLOYMENT_REPOSITORY_TOKEN }}

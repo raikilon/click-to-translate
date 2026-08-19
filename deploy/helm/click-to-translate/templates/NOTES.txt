@@ -1,8 +1,0 @@
-The Click to Translate services are installed.
-
-Application URL:
-{{- if .Values.ingress.enabled }}
-{{ .Values.configuration.publicUrl }}
-{{- else }}
-kubectl port-forward service/{{ include "click-to-translate.fullname" . }}-web 8080:{{ .Values.web.port }}
-{{- end }}

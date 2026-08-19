@@ -1,0 +1,73 @@
+fullnameOverride: click-to-translate-gateway
+imagePullSecrets: []
+image:
+  repository: ghcr.io/example/click-to-translate-gateway
+  tag: latest
+  digest: ""
+  pullPolicy: IfNotPresent
+replicaCount: 2
+port: 8080
+podAnnotations: {}
+podLabels: {}
+serviceAccount:
+  create: true
+  name: ""
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+  readOnlyRootFilesystem: true
+resources:
+  requests:
+    cpu: 100m
+    memory: 384Mi
+  limits:
+    cpu: 750m
+    memory: 768Mi
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 75
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+configuration:
+  keycloak:
+    issuerUrl: https://auth.example.invalid/realms/click-to-translate
+    clientId: click-to-translate-web
+  redis:
+    host: redis.example.invalid
+    port: 6379
+    sslEnabled: true
+  backend:
+    baseUrl: http://click-to-translate-backend:8080
+  allowedOrigins:
+    - https://translate.example.invalid
+    - chrome-extension://replace-me
+    - moz-extension://replace-me
+    - https://preview.example.invalid
+session:
+  timeout: 24h
+  cookieName: CTTSESSIONID
+  cookieMaxAge: 24h
+  cookieSecure: true
+  cookieSameSite: Lax
+secrets:
+  existingSecret: click-to-translate-runtime
+  keys:
+    oauthClientSecret: gateway-oauth-client-secret
+    redisPassword: redis-password
+ingress:
+  enabled: true
+  className: nginx
+  annotations: {}
+  host: translate.example.invalid
+  tls:
+    enabled: true
+    secretName: click-to-translate-tls

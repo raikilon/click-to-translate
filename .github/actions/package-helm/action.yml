@@ -1,6 +1,12 @@
-name: Package Helm chart
-description: Lint, package, publish, attest, and upload the application chart
+name: Package component Helm chart
+description: Lint, package, publish, attest, and upload one component chart
 inputs:
+  component:
+    description: Component name
+    required: true
+  chart:
+    description: Component chart directory
+    required: true
   version:
     description: Chart version
     required: true
@@ -13,21 +19,23 @@ runs:
     - uses: ./.github/actions/install-helm
     - shell: bash
       env:
+        COMPONENT: ${{ inputs.component }}
+        CHART: ${{ inputs.chart }}
         VERSION: ${{ inputs.version }}
         GHCR_TOKEN: ${{ inputs.token }}
       run: |
-        helm lint deploy/helm/click-to-translate --strict
-        helm package deploy/helm/click-to-translate --version "$VERSION" --app-version "$VERSION"
+        helm lint "$CHART" --strict
+        helm package "$CHART" --version "$VERSION" --app-version "$VERSION"
         owner=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
         echo "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-        helm push "click-to-translate-${VERSION}.tgz" "oci://ghcr.io/${owner}/charts"
+        helm push "click-to-translate-${COMPONENT}-${VERSION}.tgz" "oci://ghcr.io/${owner}/charts"
     - if: github.event.repository.visibility == 'public'
       uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661
       with:
-        subject-path: click-to-translate-${{ inputs.version }}.tgz
+        subject-path: click-to-translate-${{ inputs.component }}-${{ inputs.version }}.tgz
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       with:
-        name: helm-chart-${{ inputs.version }}
-        path: click-to-translate-${{ inputs.version }}.tgz
+        name: helm-chart-${{ inputs.component }}-${{ inputs.version }}
+        path: click-to-translate-${{ inputs.component }}-${{ inputs.version }}.tgz
         retention-days: 90
         if-no-files-found: error

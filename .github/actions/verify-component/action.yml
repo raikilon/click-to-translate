@@ -2,7 +2,7 @@ name: Verify component
 description: Run the component-specific pull request checks
 inputs:
   component:
-    description: backend, gateway, lemmatizer, web, or helm
+    description: backend, gateway, lemmatizer, or web
     required: true
 runs:
   using: composite
@@ -49,10 +49,18 @@ runs:
         npm run build:prod
         npm run build:extension
         npm run build:extension:firefox
-    - if: inputs.component == 'helm'
+    - if: inputs.component == 'backend' || inputs.component == 'gateway' || inputs.component == 'lemmatizer' || inputs.component == 'web'
       uses: ./.github/actions/install-helm
-    - if: inputs.component == 'helm'
+    - if: inputs.component == 'backend' || inputs.component == 'gateway' || inputs.component == 'lemmatizer' || inputs.component == 'web'
       shell: bash
+      env:
+        COMPONENT: ${{ inputs.component }}
       run: |
-        helm lint deploy/helm/click-to-translate --strict
-        helm template pull-request deploy/helm/click-to-translate > /dev/null
+        case "$COMPONENT" in
+          backend) chart=backend/helm ;;
+          gateway) chart=gateway/helm ;;
+          lemmatizer) chart=lemmatizer-service/helm ;;
+          web) chart=web-app/helm ;;
+        esac
+        helm lint "$chart" --strict
+        helm template "pull-request-${COMPONENT}" "$chart" > /dev/null

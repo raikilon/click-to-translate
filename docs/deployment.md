@@ -1,88 +1,60 @@
-# Application delivery runbook
+# Application delivery
 
-## Delivery model
+## Repository boundary
 
-The application repository owns source code, Dockerfiles, the application Helm chart, image publication, preview environments, integration deployment, and production promotion. The infrastructure repository owns the Infomaniak cluster, managed data services, platform controllers, Keycloak, and runtime secret delivery.
+This repository owns application source code, Dockerfiles, component Helm charts, verification, and immutable artifact publication. It does not own Kubernetes credentials, environment hostnames, runtime values, preview dependencies, integration deployment, or production promotion.
 
-All Kubernetes deployments use immutable image digests. GHCR is the image registry; GitHub workflow artifacts and Releases carry test reports, browser-extension packages, Helm packages, and promotion manifests. Container images are not stored as workflow artifacts.
+The private `click-to-translate-infrastructure` repository owns OpenTofu, environment-specific Helm values, preview lifecycle, integration delivery, production approval, and cluster access. Application workflows communicate with it through authenticated repository dispatch events.
 
-Protect `main` with required pull requests and the `push_to_pr / required` check. The `push_to_pr` workflow performs selective verification, while `preview` manages the secret-bearing ephemeral environment. The `push_to_main` workflow publishes official artifacts and deploys integration. These entry workflows delegate repeatable steps to repository-local composite actions under `.github/actions`, keeping triggers, permissions, environments, and job dependencies visible without duplicating implementation scripts. Protect the `integration` and `production` GitHub Environments with deployment history. Production must have required reviewers and must not allow administrators to bypass approval.
+Runtime credentials remain in Infomaniak Barbican and Kubernetes Secrets. The private repository contains secret references and operational configuration, not secret values.
 
-## Initial publication
+## Component charts
 
-Run the official publish workflow once with `build_all=true`. This creates the initial `main` lookup tag for every component. Later runs build only affected components and resolve unchanged components from those tags before recording their immutable digests.
+Every deployable component owns its chart beside its source:
 
-Do not deploy a moving tag. The workflows resolve tags to digests before calling Helm.
+- `backend/helm`
+- `gateway/helm`
+- `lemmatizer-service/helm`
+- `web-app/helm`
 
-## Repository configuration
+The charts contain reusable manifests and safe example defaults. They intentionally contain no environment-specific values. Each component is installed as its own Helm release, allowing the private deployment workflows to upgrade only the components listed in a release manifest.
 
-Set the repository variable `EXTENSION_API_BASE_URL` to the public production API origin used by official extension packages.
+The gateway chart owns API ingress paths. The web chart owns the root ingress path. Stable service names let the independently managed releases communicate inside one namespace.
 
-Configure the `preview` GitHub Environment with:
+## Pull requests
 
-- Variables: `PREVIEW_DOMAIN` and `PREVIEW_KEYCLOAK_ISSUER`.
-- Secrets: `KUBECONFIG_BASE64`, `GHCR_PULL_USERNAME`, `GHCR_PULL_TOKEN`, `BACKEND_LEMMATIZER_CLIENT_SECRET`, `DEEPL_AUTH_KEY`, and `KEYCLOAK_PREVIEW_PROVISIONER_CLIENT_SECRET`.
+`push_to_pr` selectively verifies changed components and lints the corresponding chart. `preview_artifacts` builds preview images only for changed components, resolves unchanged components to the immutable digest behind their official `main` image, and uploads a deployment-request artifact. The trusted `dispatch_preview` workflow runs from the default branch, validates the request against the triggering workflow, and dispatches it to the private repository.
 
-The preview domain must have wildcard DNS and TLS for `*.PREVIEW_DOMAIN`. The Keycloak provisioner client is restricted to `view-clients` and `manage-clients`. Each pull request receives its own exact redirect URI and OAuth client; the close workflow deletes that client, Helm release, and namespace.
+Pull-request code never receives the private-repository dispatch token, kubeconfig, or runtime application secrets. Forked pull requests cannot request a preview deployment. Preview execution remains restricted to branches in this repository whose contributors are trusted to run code with the limited preview credentials.
 
-Configure the `integration` GitHub Environment with:
+Closing a pull request dispatches an exact cleanup request for its pull-request number.
 
-- Variables: `INTEGRATION_HOST`, `INTEGRATION_KEYCLOAK_ISSUER`, `INTEGRATION_REDIS_HOST`, `INTEGRATION_REDIS_PORT`, `INTEGRATION_REDIS_SSL`, `PREVIEW_ORIGIN`, `CHROME_EXTENSION_ORIGIN`, and `FIREFOX_EXTENSION_ORIGIN`.
-- Secrets: `KUBECONFIG_BASE64`, `GHCR_PULL_USERNAME`, and `GHCR_PULL_TOKEN`.
+## Main publication
 
-For the initial self-hosted setup, use `click-to-translate-redis.click-to-translate-integration.svc.cluster.local` as `INTEGRATION_REDIS_HOST`, port `6379`, and SSL `false`.
+`push_to_main` builds only changed component images. It packages the matching component charts as OCI artifacts in GHCR and creates a GitHub Release containing:
 
-Configure the `production` GitHub Environment with:
+- The complete four-image digest manifest
+- The charts for changed components
+- Browser extension packages when the web component changed
 
-- Variables: `PRODUCTION_HOST`, `PRODUCTION_KEYCLOAK_ISSUER`, `PRODUCTION_REDIS_HOST`, `PRODUCTION_REDIS_PORT`, `PRODUCTION_REDIS_SSL`, `PREVIEW_ORIGIN`, `CHROME_EXTENSION_ORIGIN`, and `FIREFOX_EXTENSION_ORIGIN`.
-- Secrets: `KUBECONFIG_BASE64`, `GHCR_PULL_USERNAME`, and `GHCR_PULL_TOKEN`.
-- Required reviewers and disabled administrator bypass.
+The release manifest records the changed component list. The private repository uses that list to upgrade only those integration releases. Unchanged releases keep their current chart and image digest.
 
-For the initial self-hosted setup, use `click-to-translate-redis.click-to-translate-production.svc.cluster.local` as `PRODUCTION_REDIS_HOST`, port `6379`, and SSL `false`.
+Run the workflow once with `build_all=true` before the first deployment so all four official images and charts exist.
 
-Use a GitHub fine-grained token with package read access for cluster pulls. Prefer a dedicated machine account and rotate it without changing application manifests. Runtime database, OAuth, DeepL, Redis, and Keycloak credentials are delivered from Barbican by External Secrets and must not be duplicated in GitHub, Helm values, or workflow artifacts.
+## GitHub configuration
 
-## Pull requests and previews
+Configure these application repository values:
 
-Pull-request CI detects affected components, runs their tests, and builds only the corresponding preview images. Unchanged components reuse the latest official `main` image by immutable digest. The preview deployment uses an isolated namespace, PostgreSQL, Redis, application release, and exact Keycloak client, then runs Playwright end-to-end tests.
+- Repository variable `DEPLOYMENT_REPOSITORY` with `raikilon/click-to-translate-infrastructure`
+- Repository variable `EXTENSION_API_BASE_URL` with the official extension API origin
+- Repository secret `DEPLOYMENT_REPOSITORY_TOKEN`
 
-Forked pull requests do not receive protected secrets and therefore cannot deploy previews. Review them with unprivileged CI only.
+`DEPLOYMENT_REPOSITORY_TOKEN` should be a short-lived GitHub App token when available. A fine-grained token restricted to the private infrastructure repository and permission to create repository dispatch events is acceptable for the initial setup. It must not grant cluster, package-publish, or organization-administration access.
 
-If automatic cleanup fails, delete the `pr-<number>` Helm release and namespace, then delete the matching `preview-pr-<number>` client in Keycloak. Check weekly for preview namespaces whose pull requests are no longer open.
+GHCR stores container images and OCI Helm charts. Workflow artifacts store reports and temporary metadata. Container images are never copied into workflow artifacts.
 
-## Integration and releases
+## Promotion and rollback
 
-A successful `main` publication deploys the complete digest set to integration and runs Playwright. Only after that gate passes does the workflow create a GitHub Release containing:
+Production promotion no longer runs from this repository. The private repository records integration-verified manifests and exposes the manual production workflow.
 
-- A promotion manifest with the exact four image digests.
-- The packaged Helm chart.
-- Official browser-extension packages when the web component changed.
-
-The release version and promotion manifest are the deployment bill of materials. Retain them even if moving GHCR tags are later updated.
-
-## Production promotion and rollback
-
-Start the production promotion workflow manually and enter the integration-tested release version. The inspection job displays the manifest before the production Environment approval is requested. Approval deploys the exact chart and image digests from that release; it does not rebuild anything.
-
-Before approval, confirm database and Keycloak backups, current service health, pending migrations, change notes, and an on-call owner. After deployment, confirm rollout health and the production Playwright gate.
-
-To roll back, rerun the production workflow with the previous successful release version. A database migration must be backward compatible with both application versions. If it is not, stop and execute the separately reviewed database restore or forward-fix procedure instead of rolling the application back blindly.
-
-## Rotation and incident recovery
-
-Rotate GHCR pull tokens by updating the Environment secret and restarting affected workloads. Rotate application runtime secrets in Barbican, wait for External Secrets to refresh the Kubernetes Secret, and restart only workloads that do not reload credentials dynamically. Rotate Keycloak client secrets in Keycloak and Barbican as one coordinated change.
-
-For a failed deployment, preserve the workflow logs, promotion manifest, Helm history, pod events, and failing test trace before rollback. Never print secret values or decoded kubeconfigs into workflow logs.
-
-## Production readiness gate
-
-Before treating the initial single-replica data services as production, confirm all of these conditions:
-
-- PostgreSQL dumps are stored outside the Kubernetes cluster and restore-tested for both application and Keycloak databases.
-- Redis persistence and restart recovery are tested, and cache-loss behavior is understood.
-- TLS, DNS, ingress, autoscaling, disruption budgets, and certificate renewal are verified.
-- Database, application, Keycloak, cluster-capacity, and certificate-expiry alerts reach an on-call owner.
-- The OpenTofu state encryption passphrase has an offline recovery copy.
-- A database restore drill and an application rollback drill have completed successfully.
-
-The initial PostgreSQL and Redis StatefulSets are persistent but not highly available. Accept the possible downtime explicitly, then move to replicated or managed services when the availability requirement grows.
+Production consumes the exact OCI chart version and image digest verified in integration. A rollback selects an earlier integration-verified version in the private repository; it does not rebuild application artifacts. Database migrations must remain backward compatible or use a separately reviewed restore or forward-fix procedure.
