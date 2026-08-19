@@ -152,7 +152,6 @@ jobs:
       - env:
           BACKEND_LEMMATIZER_CLIENT_SECRET: ${{ secrets.BACKEND_LEMMATIZER_CLIENT_SECRET }}
           DEEPL_AUTH_KEY: ${{ secrets.DEEPL_AUTH_KEY }}
-          GATEWAY_OAUTH_CLIENT_SECRET: ${{ secrets.GATEWAY_OAUTH_CLIENT_SECRET }}
           GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
           GHCR_PULL_USERNAME: ${{ secrets.GHCR_PULL_USERNAME }}
         run: |
@@ -164,13 +163,53 @@ jobs:
             --dry-run=client --output=yaml | kubectl apply --filename=-
           if ! kubectl --namespace "$NAMESPACE" get secret click-to-translate-runtime > /dev/null 2>&1; then
             database_password=$(openssl rand -base64 32)
+            gateway_oauth_client_secret=$(openssl rand -base64 32)
             redis_password=$(openssl rand -base64 32)
             kubectl --namespace "$NAMESPACE" create secret generic click-to-translate-runtime \
               --from-literal=database-password="$database_password" \
-              --from-literal=gateway-oauth-client-secret="$GATEWAY_OAUTH_CLIENT_SECRET" \
+              --from-literal=gateway-oauth-client-secret="$gateway_oauth_client_secret" \
               --from-literal=backend-lemmatizer-client-secret="$BACKEND_LEMMATIZER_CLIENT_SECRET" \
               --from-literal=deepl-auth-key="$DEEPL_AUTH_KEY" \
               --from-literal=redis-password="$redis_password"
+          fi
+      - env:
+          KEYCLOAK_ISSUER: ${{ vars.PREVIEW_KEYCLOAK_ISSUER }}
+          KEYCLOAK_PREVIEW_PROVISIONER_CLIENT_SECRET: ${{ secrets.KEYCLOAK_PREVIEW_PROVISIONER_CLIENT_SECRET }}
+        run: |
+          keycloak_base="${KEYCLOAK_ISSUER%%/realms/*}"
+          client_id="click-to-translate-web-pr-${{ github.event.pull_request.number }}"
+          client_secret=$(kubectl --namespace "$NAMESPACE" get secret click-to-translate-runtime --output=jsonpath='{.data.gateway-oauth-client-secret}' | base64 --decode)
+          admin_token=$(curl --fail --silent --show-error \
+            --data-urlencode grant_type=client_credentials \
+            --data-urlencode client_id=preview-provisioner \
+            --data-urlencode "client_secret=$KEYCLOAK_PREVIEW_PROVISIONER_CLIENT_SECRET" \
+            "$keycloak_base/realms/click-to-translate/protocol/openid-connect/token" | jq --raw-output '.access_token')
+          jq --null-input \
+            --arg clientId "$client_id" \
+            --arg secret "$client_secret" \
+            --arg redirectUri "https://$PREVIEW_HOST/login/oauth2/code/keycloak" \
+            --arg webOrigin "https://$PREVIEW_HOST" \
+            '{clientId: $clientId, name: $clientId, enabled: true, publicClient: false, secret: $secret, standardFlowEnabled: true, directAccessGrantsEnabled: false, serviceAccountsEnabled: false, redirectUris: [$redirectUri], webOrigins: [$webOrigin]}' \
+            > "$RUNNER_TEMP/keycloak-client.json"
+          client_uuid=$(curl --fail --silent --show-error \
+            --header "Authorization: Bearer $admin_token" \
+            --get --data-urlencode "clientId=$client_id" \
+            "$keycloak_base/admin/realms/click-to-translate/clients" | jq --raw-output '.[0].id // empty')
+          if [[ -n "$client_uuid" ]]; then
+            jq --arg id "$client_uuid" '. + {id: $id}' "$RUNNER_TEMP/keycloak-client.json" > "$RUNNER_TEMP/keycloak-client-update.json"
+            curl --fail --silent --show-error \
+              --request PUT \
+              --header "Authorization: Bearer $admin_token" \
+              --header 'Content-Type: application/json' \
+              --data-binary "@$RUNNER_TEMP/keycloak-client-update.json" \
+              "$keycloak_base/admin/realms/click-to-translate/clients/$client_uuid"
+          else
+            curl --fail --silent --show-error \
+              --request POST \
+              --header "Authorization: Bearer $admin_token" \
+              --header 'Content-Type: application/json' \
+              --data-binary "@$RUNNER_TEMP/keycloak-client.json" \
+              "$keycloak_base/admin/realms/click-to-translate/clients"
           fi
       - env:
           KEYCLOAK_ISSUER: ${{ vars.PREVIEW_KEYCLOAK_ISSUER }}
@@ -202,6 +241,7 @@ jobs:
             --set-string configuration.keycloak.issuerUrl="$KEYCLOAK_ISSUER" \
             --set-string configuration.keycloak.tokenUrl="$KEYCLOAK_ISSUER/protocol/openid-connect/token" \
             --set-string configuration.keycloak.jwksUrl="$KEYCLOAK_ISSUER/protocol/openid-connect/certs" \
+            --set-string configuration.keycloak.gatewayClientId="click-to-translate-web-pr-${{ github.event.pull_request.number }}" \
             --set-string configuration.redis.host=preview-click-to-translate-redis \
             --set configuration.redis.sslEnabled=false \
             --set-string configuration.allowedOrigins[0]="https://$PREVIEW_HOST" \
@@ -248,6 +288,28 @@ jobs:
       NAMESPACE: preview-pr-${{ github.event.pull_request.number }}
     steps:
       - env:
+          KEYCLOAK_ISSUER: ${{ vars.PREVIEW_KEYCLOAK_ISSUER }}
+          KEYCLOAK_PREVIEW_PROVISIONER_CLIENT_SECRET: ${{ secrets.KEYCLOAK_PREVIEW_PROVISIONER_CLIENT_SECRET }}
+        run: |
+          keycloak_base="${KEYCLOAK_ISSUER%%/realms/*}"
+          client_id="click-to-translate-web-pr-${{ github.event.pull_request.number }}"
+          admin_token=$(curl --fail --silent --show-error \
+            --data-urlencode grant_type=client_credentials \
+            --data-urlencode client_id=preview-provisioner \
+            --data-urlencode "client_secret=$KEYCLOAK_PREVIEW_PROVISIONER_CLIENT_SECRET" \
+            "$keycloak_base/realms/click-to-translate/protocol/openid-connect/token" | jq --raw-output '.access_token')
+          client_uuid=$(curl --fail --silent --show-error \
+            --header "Authorization: Bearer $admin_token" \
+            --get --data-urlencode "clientId=$client_id" \
+            "$keycloak_base/admin/realms/click-to-translate/clients" | jq --raw-output '.[0].id // empty')
+          if [[ -n "$client_uuid" ]]; then
+            curl --fail --silent --show-error \
+              --request DELETE \
+              --header "Authorization: Bearer $admin_token" \
+              "$keycloak_base/admin/realms/click-to-translate/clients/$client_uuid"
+          fi
+      - if: always()
+        env:
           KUBECONFIG_BASE64: ${{ secrets.KUBECONFIG_BASE64 }}
         run: |
           printf '%s' "$KUBECONFIG_BASE64" | base64 --decode > "$RUNNER_TEMP/kubeconfig.yaml"

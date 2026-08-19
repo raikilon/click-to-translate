@@ -44,4 +44,6 @@ Environment-specific values should live in the infrastructure repository. Keep o
 
 `previewDependencies.enabled` adds disposable PostgreSQL and Redis Deployments backed by `emptyDir`. Use it only in isolated pull request namespaces. Integration and production must keep it disabled and use managed services. A preview reuses the most recent `main` digest for unchanged application components and replaces only the digests built by that pull request.
 
+The preview workflow registers an exact Keycloak redirect URI in a dedicated client for each PR and deletes that client when the PR closes. The preview GitHub Environment uses a service account restricted to client management; a wildcard hostname redirect and the bootstrap administrator are intentionally not used.
+
 The official publish workflow updates a moving `main` tag only as a lookup index. Integration and production deployments resolve that tag to a digest before installing the chart. Immutable version and commit tags remain the release records, and Kubernetes always receives digest references.
