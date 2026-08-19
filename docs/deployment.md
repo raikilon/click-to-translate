@@ -30,11 +30,15 @@ Configure the `integration` GitHub Environment with:
 - Variables: `INTEGRATION_HOST`, `INTEGRATION_KEYCLOAK_ISSUER`, `INTEGRATION_REDIS_HOST`, `INTEGRATION_REDIS_PORT`, `INTEGRATION_REDIS_SSL`, `PREVIEW_ORIGIN`, `CHROME_EXTENSION_ORIGIN`, and `FIREFOX_EXTENSION_ORIGIN`.
 - Secrets: `KUBECONFIG_BASE64`, `GHCR_PULL_USERNAME`, and `GHCR_PULL_TOKEN`.
 
+For the initial self-hosted setup, use `click-to-translate-redis.click-to-translate-integration.svc.cluster.local` as `INTEGRATION_REDIS_HOST`, port `6379`, and SSL `false`.
+
 Configure the `production` GitHub Environment with:
 
 - Variables: `PRODUCTION_HOST`, `PRODUCTION_KEYCLOAK_ISSUER`, `PRODUCTION_REDIS_HOST`, `PRODUCTION_REDIS_PORT`, `PRODUCTION_REDIS_SSL`, `PREVIEW_ORIGIN`, `CHROME_EXTENSION_ORIGIN`, and `FIREFOX_EXTENSION_ORIGIN`.
 - Secrets: `KUBECONFIG_BASE64`, `GHCR_PULL_USERNAME`, and `GHCR_PULL_TOKEN`.
 - Required reviewers and disabled administrator bypass.
+
+For the initial self-hosted setup, use `click-to-translate-redis.click-to-translate-production.svc.cluster.local` as `PRODUCTION_REDIS_HOST`, port `6379`, and SSL `false`.
 
 Use a GitHub fine-grained token with package read access for cluster pulls. Prefer a dedicated machine account and rotate it without changing application manifests. Runtime database, OAuth, DeepL, Redis, and Keycloak credentials are delivered from Barbican by External Secrets and must not be duplicated in GitHub, Helm values, or workflow artifacts.
 
@@ -72,11 +76,13 @@ For a failed deployment, preserve the workflow logs, promotion manifest, Helm hi
 
 ## Production readiness gate
 
-Keep production promotion disabled until all of these conditions are met:
+Before treating the initial single-replica data services as production, confirm all of these conditions:
 
-- Infomaniak PostgreSQL is enabled and restore-tested for both application and Keycloak databases.
-- A production-grade Redis service with persistence, availability, monitoring, and tested recovery is configured.
+- PostgreSQL dumps are stored outside the Kubernetes cluster and restore-tested for both application and Keycloak databases.
+- Redis persistence and restart recovery are tested, and cache-loss behavior is understood.
 - TLS, DNS, ingress, autoscaling, disruption budgets, and certificate renewal are verified.
 - Database, application, Keycloak, cluster-capacity, and certificate-expiry alerts reach an on-call owner.
 - The OpenTofu state encryption passphrase has an offline recovery copy.
 - A database restore drill and an application rollback drill have completed successfully.
+
+The initial PostgreSQL and Redis StatefulSets are persistent but not highly available. Accept the possible downtime explicitly, then move to replicated or managed services when the availability requirement grows.
