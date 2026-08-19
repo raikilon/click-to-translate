@@ -1,0 +1,244 @@
+name: publish official artifacts
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      build_all:
+        description: Build every component
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: publish-main
+  cancel-in-progress: false
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      image_matrix: ${{ steps.detect.outputs.image_matrix }}
+      has_images: ${{ steps.detect.outputs.has_images }}
+      web: ${{ steps.detect.outputs.web }}
+      helm: ${{ steps.detect.outputs.helm }}
+      version: ${{ steps.detect.outputs.version }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+      - id: detect
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          BUILD_ALL: ${{ inputs.build_all }}
+        run: |
+          version="0.1.${GITHUB_RUN_NUMBER}"
+          matrix='[]'
+          all=false
+          if [[ "$BUILD_ALL" == "true" || -z "$BEFORE_SHA" || "$BEFORE_SHA" =~ ^0+$ ]]; then
+            all=true
+          fi
+          changed() {
+            if [[ "$all" == "true" ]]; then
+              return 0
+            fi
+            ! git diff --quiet "$BEFORE_SHA" "$GITHUB_SHA" -- "$1" .github/workflows/publish.yml
+          }
+          add_image() {
+            matrix=$(jq --compact-output \
+              --arg component "$1" \
+              --arg context "$2" \
+              --arg dockerfile "$3" \
+              '. + [{component: $component, context: $context, dockerfile: $dockerfile}]' <<< "$matrix")
+          }
+          if changed backend; then add_image backend backend backend/Dockerfile; fi
+          if changed gateway; then add_image gateway gateway gateway/Dockerfile; fi
+          if changed lemmatizer-service; then add_image lemmatizer lemmatizer-service lemmatizer-service/Dockerfile; fi
+          if changed web-app; then add_image web web-app web-app/Dockerfile; fi
+          web=false
+          helm=false
+          if changed web-app; then web=true; fi
+          if changed deploy/helm; then helm=true; fi
+          has_images=$(jq --raw-output 'length > 0' <<< "$matrix")
+          echo "image_matrix={\"include\":${matrix}}" >> "$GITHUB_OUTPUT"
+          echo "has_images=$has_images" >> "$GITHUB_OUTPUT"
+          echo "web=$web" >> "$GITHUB_OUTPUT"
+          echo "helm=$helm" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  images:
+    needs: changes
+    if: needs.changes.outputs.has_images == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.changes.outputs.image_matrix) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - id: metadata
+        env:
+          COMPONENT: ${{ matrix.component }}
+          VERSION: ${{ needs.changes.outputs.version }}
+        run: |
+          repository=$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          echo "image=ghcr.io/${repository}-${COMPONENT}" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: |
+            ${{ steps.metadata.outputs.image }}:${{ steps.metadata.outputs.version }}
+            ${{ steps.metadata.outputs.image }}:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.metadata.outputs.version }}
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+          provenance: mode=max
+          sbom: true
+      - if: github.event.repository.visibility == 'public'
+        uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661
+        with:
+          subject-name: ${{ steps.metadata.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+      - env:
+          COMPONENT: ${{ matrix.component }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE: ${{ steps.metadata.outputs.image }}
+          VERSION: ${{ steps.metadata.outputs.version }}
+        run: |
+          mkdir metadata
+          jq --null-input \
+            --arg component "$COMPONENT" \
+            --arg image "$IMAGE" \
+            --arg version "$VERSION" \
+            --arg digest "$DIGEST" \
+            '{component: $component, image: $image, version: $version, digest: $digest}' \
+            > "metadata/${COMPONENT}.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: image-${{ matrix.component }}-${{ github.sha }}
+          path: metadata/${{ matrix.component }}.json
+          retention-days: 30
+          if-no-files-found: error
+
+  extension:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web-app/package-lock.json
+      - working-directory: web-app
+        run: npm ci
+      - working-directory: web-app
+        run: npm run test:extension
+      - working-directory: web-app
+        env:
+          WXT_API_BASE_URL: ${{ vars.EXTENSION_API_BASE_URL }}
+          WXT_EXTENSION_VERSION: ${{ needs.changes.outputs.version }}
+        run: |
+          npm run zip:extension
+          npm run zip:extension:firefox
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: browser-extension-${{ needs.changes.outputs.version }}
+          path: web-app/apps/extension/.output/*.zip
+          retention-days: 90
+          if-no-files-found: error
+
+  helm:
+    needs: changes
+    if: needs.changes.outputs.helm == 'true'
+    runs-on: ubuntu-latest
+    env:
+      HELM_VERSION: 4.2.2
+      VERSION: ${{ needs.changes.outputs.version }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - run: |
+          curl --fail --silent --show-error --location --output helm.tar.gz "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz"
+          curl --fail --silent --show-error --location --output helm.sha256 "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz.sha256sum"
+          echo "$(cut -d ' ' -f 1 helm.sha256)  helm.tar.gz" | sha256sum --check
+          tar --extract --gzip --file helm.tar.gz
+          sudo install linux-amd64/helm /usr/local/bin/helm
+      - run: |
+          helm lint deploy/helm/click-to-translate --strict
+          helm package deploy/helm/click-to-translate --version "$VERSION" --app-version "$VERSION"
+      - env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          owner=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+          echo "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          helm push "click-to-translate-${VERSION}.tgz" "oci://ghcr.io/${owner}/charts"
+      - if: github.event.repository.visibility == 'public'
+        uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661
+        with:
+          subject-path: click-to-translate-${{ needs.changes.outputs.version }}.tgz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: helm-chart-${{ needs.changes.outputs.version }}
+          path: click-to-translate-${{ needs.changes.outputs.version }}.tgz
+          retention-days: 90
+          if-no-files-found: error
+
+  release-metadata:
+    needs:
+      - changes
+      - images
+      - extension
+      - helm
+    if: always() && needs.changes.result == 'success' && (needs.images.result == 'success' || needs.images.result == 'skipped') && (needs.extension.result == 'success' || needs.extension.result == 'skipped') && (needs.helm.result == 'success' || needs.helm.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - if: needs.changes.outputs.has_images == 'true'
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          pattern: image-*-${{ github.sha }}
+          path: images
+          merge-multiple: true
+      - env:
+          VERSION: ${{ needs.changes.outputs.version }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          mkdir release
+          if compgen -G 'images/*.json' > /dev/null; then
+            images=$(jq --slurp '.' images/*.json)
+          else
+            images='[]'
+          fi
+          jq --null-input \
+            --arg version "$VERSION" \
+            --arg commit "$COMMIT_SHA" \
+            --argjson images "$images" \
+            '{version: $version, commit: $commit, images: $images}' \
+            > "release/release-${VERSION}.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-${{ needs.changes.outputs.version }}
+          path: release/release-${{ needs.changes.outputs.version }}.json
+          retention-days: 90
+          if-no-files-found: error

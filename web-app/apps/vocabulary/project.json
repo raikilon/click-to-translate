@@ -67,7 +67,10 @@
       "defaultConfiguration": "development"
     },
     "test": {
-      "executor": "@angular/build:unit-test"
+      "executor": "@angular/build:unit-test",
+      "options": {
+        "tsConfig": "apps/vocabulary/tsconfig.spec.json"
+      }
     }
   }
 }
