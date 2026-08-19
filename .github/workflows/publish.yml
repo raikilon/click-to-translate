@@ -13,7 +13,7 @@ on:
         default: false
 
 permissions:
-  contents: read
+  contents: write
   packages: write
   id-token: write
   attestations: write
@@ -360,6 +360,55 @@ jobs:
         env:
           E2E_BASE_URL: https://${{ vars.INTEGRATION_HOST }}
         run: npm run test:e2e
+      - if: needs.changes.outputs.web == 'true'
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: browser-extension-${{ needs.changes.outputs.version }}
+          path: promotion
+      - env:
+          COMMIT_SHA: ${{ github.sha }}
+          VERSION: ${{ needs.changes.outputs.version }}
+        run: |
+          mkdir -p promotion
+          jq --null-input \
+            --arg version "$VERSION" \
+            --arg commit "$COMMIT_SHA" \
+            --arg backendImage "$BACKEND_IMAGE" \
+            --arg backendDigest "$BACKEND_DIGEST" \
+            --arg gatewayImage "$GATEWAY_IMAGE" \
+            --arg gatewayDigest "$GATEWAY_DIGEST" \
+            --arg lemmatizerImage "$LEMMATIZER_IMAGE" \
+            --arg lemmatizerDigest "$LEMMATIZER_DIGEST" \
+            --arg webImage "$WEB_IMAGE" \
+            --arg webDigest "$WEB_DIGEST" \
+            '{version: $version, commit: $commit, images: [
+              {component: "backend", image: $backendImage, digest: $backendDigest},
+              {component: "gateway", image: $gatewayImage, digest: $gatewayDigest},
+              {component: "lemmatizer", image: $lemmatizerImage, digest: $lemmatizerDigest},
+              {component: "web", image: $webImage, digest: $webDigest}
+            ]}' > "promotion/promotion-${VERSION}.json"
+          helm package deploy/helm/click-to-translate \
+            --version "$VERSION" \
+            --app-version "$VERSION" \
+            --destination promotion
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: promotion-${{ needs.changes.outputs.version }}
+          path: promotion
+          retention-days: 90
+          if-no-files-found: error
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.changes.outputs.version }}
+        run: |
+          tag="v${VERSION}"
+          if ! gh release view "$tag" > /dev/null 2>&1; then
+            gh release create "$tag" \
+              --target "$GITHUB_SHA" \
+              --title "$tag" \
+              --notes "Immutable release promoted through integration and verified by the browser E2E gate."
+          fi
+          gh release upload "$tag" promotion/* --clobber
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
