@@ -158,3 +158,18 @@ ingress:
 podDisruptionBudget:
   enabled: true
   minAvailable: 1
+
+previewDependencies:
+  enabled: false
+  postgres:
+    image:
+      repository: postgres
+      tag: 17-alpine
+      digest: ""
+      pullPolicy: IfNotPresent
+  redis:
+    image:
+      repository: redis
+      tag: 8-alpine
+      digest: ""
+      pullPolicy: IfNotPresent

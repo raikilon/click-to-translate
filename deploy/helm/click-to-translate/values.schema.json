@@ -191,9 +191,39 @@
           }
         }
       }
+    },
+    "previewDependencies": {
+      "type": "object",
+      "required": [
+        "enabled",
+        "postgres",
+        "redis"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "postgres": {
+          "$ref": "#/$defs/dependency"
+        },
+        "redis": {
+          "$ref": "#/$defs/dependency"
+        }
+      }
     }
   },
   "$defs": {
+    "dependency": {
+      "type": "object",
+      "required": [
+        "image"
+      ],
+      "properties": {
+        "image": {
+          "$ref": "#/$defs/image"
+        }
+      }
+    },
     "image": {
       "type": "object",
       "required": [

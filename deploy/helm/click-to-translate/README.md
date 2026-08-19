@@ -37,3 +37,7 @@ helm upgrade --install click-to-translate deploy/helm/click-to-translate \
 ```
 
 Environment-specific values should live in the infrastructure repository. Keep only non-sensitive settings and Secret references in those files.
+
+## Pull request previews
+
+`previewDependencies.enabled` adds disposable PostgreSQL and Redis Deployments backed by `emptyDir`. Use it only in isolated pull request namespaces. Integration and production must keep it disabled and use managed services. A preview reuses the most recent `main` digest for unchanged application components and replaces only the digests built by that pull request.
