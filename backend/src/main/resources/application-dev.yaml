@@ -5,7 +5,7 @@ spring:
     password: click_to_translate
   jpa:
     hibernate:
-      ddl-auto: update
+      ddl-auto: validate
   security:
     oauth2:
       client:
