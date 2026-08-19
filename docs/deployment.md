@@ -6,7 +6,7 @@ The application repository owns source code, Dockerfiles, the application Helm c
 
 All Kubernetes deployments use immutable image digests. GHCR is the image registry; GitHub workflow artifacts and Releases carry test reports, browser-extension packages, Helm packages, and promotion manifests. Container images are not stored as workflow artifacts.
 
-Protect `main` with required pull requests and successful CI checks. Protect the `integration` and `production` GitHub Environments with deployment history. Production must have required reviewers and must not allow administrators to bypass approval.
+Protect `main` with required pull requests and the `push_to_pr / required` check. The `push_to_pr` workflow performs selective verification, while `preview` manages the secret-bearing ephemeral environment. The `push_to_main` workflow publishes official artifacts and deploys integration. Protect the `integration` and `production` GitHub Environments with deployment history. Production must have required reviewers and must not allow administrators to bypass approval.
 
 ## Initial publication
 

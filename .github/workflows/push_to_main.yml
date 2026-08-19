@@ -1,4 +1,4 @@
-name: publish official artifacts
+name: push_to_main
 
 on:
   push:
@@ -51,7 +51,7 @@ jobs:
             if [[ "$all" == "true" ]]; then
               return 0
             fi
-            ! git diff --quiet "$BEFORE_SHA" "$GITHUB_SHA" -- "$1" .github/workflows/publish.yml
+            ! git diff --quiet "$BEFORE_SHA" "$GITHUB_SHA" -- "$1" .github/workflows/push_to_main.yml
           }
           add_image() {
             matrix=$(jq --compact-output \

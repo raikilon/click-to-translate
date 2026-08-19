@@ -33,7 +33,7 @@ jobs:
         run: |
           matrix='[]'
           changed() {
-            ! git diff --quiet "$BASE_SHA" HEAD -- "$1" .github/workflows/preview.yml .github/workflows/publish.yml
+            ! git diff --quiet "$BASE_SHA" HEAD -- "$1" .github/workflows/preview.yml .github/workflows/push_to_main.yml
           }
           add_image() {
             matrix=$(jq --compact-output \
