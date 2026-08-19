@@ -1,27 +1,24 @@
+component: web
 fullnameOverride: click-to-translate-web
-imagePullSecrets: []
-image:
-  repository: ghcr.io/example/click-to-translate-web
-  tag: latest
-  digest: ""
-  pullPolicy: IfNotPresent
-replicaCount: 2
-port: 8080
-podAnnotations: {}
-podLabels: {}
-serviceAccount:
-  create: true
-  name: ""
-podSecurityContext:
-  runAsNonRoot: true
-  seccompProfile:
-    type: RuntimeDefault
-containerSecurityContext:
-  allowPrivilegeEscalation: false
-  capabilities:
-    drop:
-      - ALL
-  readOnlyRootFilesystem: true
+container:
+  port: 8080
+  environment: {}
+  volumeMounts:
+    - name: tmp
+      mountPath: /tmp
+    - name: nginx-cache
+      mountPath: /var/cache/nginx
+    - name: nginx-run
+      mountPath: /var/run
+service:
+  port: 8080
+probes:
+  liveness:
+    path: /health/live
+    initialDelaySeconds: 5
+  readiness:
+    path: /health/ready
+    initialDelaySeconds: 2
 resources:
   requests:
     cpu: 25m
@@ -29,19 +26,14 @@ resources:
   limits:
     cpu: 250m
     memory: 128Mi
-autoscaling:
-  enabled: false
-  minReplicas: 2
-  maxReplicas: 5
-  targetCPUUtilizationPercentage: 75
-podDisruptionBudget:
-  enabled: true
-  minAvailable: 1
+volumes:
+  - name: tmp
+    emptyDir: {}
+  - name: nginx-cache
+    emptyDir: {}
+  - name: nginx-run
+    emptyDir: {}
 ingress:
-  enabled: true
-  className: nginx
-  annotations: {}
-  host: translate.example.invalid
-  tls:
-    enabled: true
-    secretName: click-to-translate-tls
+  paths:
+    - path: /
+      pathType: Prefix

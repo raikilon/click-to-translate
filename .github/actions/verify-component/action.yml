@@ -50,17 +50,14 @@ runs:
         npm run build:extension
         npm run build:extension:firefox
     - if: inputs.component == 'backend' || inputs.component == 'gateway' || inputs.component == 'lemmatizer' || inputs.component == 'web'
-      uses: ./.github/actions/install-helm
-    - if: inputs.component == 'backend' || inputs.component == 'gateway' || inputs.component == 'lemmatizer' || inputs.component == 'web'
       shell: bash
       env:
         COMPONENT: ${{ inputs.component }}
       run: |
         case "$COMPONENT" in
-          backend) chart=backend/helm ;;
-          gateway) chart=gateway/helm ;;
-          lemmatizer) chart=lemmatizer-service/helm ;;
-          web) chart=web-app/helm ;;
+          backend) values=backend/helm/values.yaml ;;
+          gateway) values=gateway/helm/values.yaml ;;
+          lemmatizer) values=lemmatizer-service/helm/values.yaml ;;
+          web) values=web-app/helm/values.yaml ;;
         esac
-        helm lint "$chart" --strict
-        helm template "pull-request-${COMPONENT}" "$chart" > /dev/null
+        ruby -e 'require "yaml"; values = YAML.safe_load_file(ARGV[0], aliases: false); abort unless values.fetch("component") == ARGV[1]' "$values" "$COMPONENT"

@@ -20,8 +20,6 @@ outputs:
     value: ${{ steps.detect.outputs.lemmatizer }}
   web:
     value: ${{ steps.detect.outputs.web }}
-  component-matrix:
-    value: ${{ steps.detect.outputs.component-matrix }}
   components:
     value: ${{ steps.detect.outputs.components }}
   has-components:
@@ -53,22 +51,20 @@ runs:
             --arg component "$1" \
             --arg context "$2" \
             --arg dockerfile "$3" \
-            --arg chart "$4" \
-            '. + [{component: $component, context: $context, dockerfile: $dockerfile, chart: $chart}]' <<< "$matrix")
+            '. + [{component: $component, context: $context, dockerfile: $dockerfile}]' <<< "$matrix")
         }
         backend=false
         gateway=false
         lemmatizer=false
         web=false
-        if changed backend; then backend=true; add_component backend backend backend/Dockerfile backend/helm; fi
-        if changed gateway; then gateway=true; add_component gateway gateway gateway/Dockerfile gateway/helm; fi
-        if changed lemmatizer-service; then lemmatizer=true; add_component lemmatizer lemmatizer-service lemmatizer-service/Dockerfile lemmatizer-service/helm; fi
-        if changed web-app; then web=true; add_component web web-app web-app/Dockerfile web-app/helm; fi
+        if changed backend; then backend=true; add_component backend backend backend/Dockerfile; fi
+        if changed gateway; then gateway=true; add_component gateway gateway gateway/Dockerfile; fi
+        if changed lemmatizer-service; then lemmatizer=true; add_component lemmatizer lemmatizer-service lemmatizer-service/Dockerfile; fi
+        if changed web-app; then web=true; add_component web web-app web-app/Dockerfile; fi
         echo "backend=$backend" >> "$GITHUB_OUTPUT"
         echo "gateway=$gateway" >> "$GITHUB_OUTPUT"
         echo "lemmatizer=$lemmatizer" >> "$GITHUB_OUTPUT"
         echo "web=$web" >> "$GITHUB_OUTPUT"
-        echo "component-matrix={\"include\":${matrix}}" >> "$GITHUB_OUTPUT"
         echo "components=$(jq --compact-output '[.[].component]' <<< "$matrix")" >> "$GITHUB_OUTPUT"
         echo "has-components=$(jq --raw-output 'length > 0' <<< "$matrix")" >> "$GITHUB_OUTPUT"
         echo "image-matrix={\"include\":${matrix}}" >> "$GITHUB_OUTPUT"

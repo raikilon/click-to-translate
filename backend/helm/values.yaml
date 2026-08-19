@@ -1,27 +1,52 @@
+component: backend
 fullnameOverride: click-to-translate-backend
-imagePullSecrets: []
-image:
-  repository: ghcr.io/example/click-to-translate-backend
-  tag: latest
-  digest: ""
-  pullPolicy: IfNotPresent
-replicaCount: 2
-port: 8080
-podAnnotations: {}
-podLabels: {}
-serviceAccount:
-  create: true
-  name: ""
-podSecurityContext:
-  runAsNonRoot: true
-  seccompProfile:
-    type: RuntimeDefault
-containerSecurityContext:
-  allowPrivilegeEscalation: false
-  capabilities:
-    drop:
-      - ALL
-  readOnlyRootFilesystem: true
+container:
+  port: 8080
+  environment:
+    SPRING_PROFILES_ACTIVE:
+      value: prod
+    SPRING_DATASOURCE_URL:
+      secretKeyRef:
+        name: click-to-translate-runtime
+        key: database-url
+    SPRING_DATASOURCE_USERNAME:
+      secretKeyRef:
+        name: click-to-translate-runtime
+        key: database-username
+    SPRING_DATASOURCE_PASSWORD:
+      secretKeyRef:
+        name: click-to-translate-runtime
+        key: database-password
+    SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_KEYCLOAK_TOKEN_URI:
+      value: ""
+      required: true
+    SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_LEMMATIZER_CLIENT_ID:
+      value: click-to-translate-backend
+    SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_LEMMATIZER_CLIENT_SECRET:
+      secretKeyRef:
+        name: click-to-translate-runtime
+        key: backend-lemmatizer-client-secret
+    SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI:
+      value: ""
+      required: true
+    DEEPL_AUTH_KEY:
+      secretKeyRef:
+        name: click-to-translate-runtime
+        key: deepl-auth-key
+    LEMMATIZER_BASE_URL:
+      value: http://click-to-translate-lemmatizer:8000
+  volumeMounts:
+    - name: tmp
+      mountPath: /tmp
+service:
+  port: 8080
+probes:
+  liveness:
+    path: /actuator/health/liveness
+    initialDelaySeconds: 30
+  readiness:
+    path: /actuator/health/readiness
+    initialDelaySeconds: 10
 resources:
   requests:
     cpu: 100m
@@ -29,29 +54,6 @@ resources:
   limits:
     cpu: 1000m
     memory: 1Gi
-autoscaling:
-  enabled: false
-  minReplicas: 2
-  maxReplicas: 5
-  targetCPUUtilizationPercentage: 75
-podDisruptionBudget:
-  enabled: true
-  minAvailable: 1
-configuration:
-  database:
-    url: jdbc:postgresql://postgres.example.invalid:5432/click_to_translate
-    username: click_to_translate
-  keycloak:
-    issuerUrl: https://auth.example.invalid/realms/click-to-translate
-    tokenUrl: https://auth.example.invalid/realms/click-to-translate/protocol/openid-connect/token
-    lemmatizerClientId: click-to-translate-backend
-  lemmatizer:
-    baseUrl: http://click-to-translate-lemmatizer:8000
-secrets:
-  existingSecret: click-to-translate-runtime
-  keys:
-    databaseUrl: database-url
-    databaseUsername: database-username
-    databasePassword: database-password
-    lemmatizerClientSecret: backend-lemmatizer-client-secret
-    deeplAuthKey: deepl-auth-key
+volumes:
+  - name: tmp
+    emptyDir: {}

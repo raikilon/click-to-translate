@@ -1,5 +1,5 @@
 name: Publish application release
-description: Publish the immutable manifest, component charts, and extension artifacts
+description: Publish the immutable application manifest and extension artifacts
 inputs:
   version:
     description: Release version
@@ -17,11 +17,6 @@ runs:
       with:
         name: release-${{ inputs.version }}
         path: release
-    - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
-      with:
-        pattern: helm-chart-*-${{ inputs.version }}
-        path: release
-        merge-multiple: true
     - if: inputs.include-extension == 'true'
       uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
       with:

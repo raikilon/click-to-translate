@@ -1,27 +1,72 @@
+component: gateway
 fullnameOverride: click-to-translate-gateway
-imagePullSecrets: []
-image:
-  repository: ghcr.io/example/click-to-translate-gateway
-  tag: latest
-  digest: ""
-  pullPolicy: IfNotPresent
-replicaCount: 2
-port: 8080
-podAnnotations: {}
-podLabels: {}
-serviceAccount:
-  create: true
-  name: ""
-podSecurityContext:
-  runAsNonRoot: true
-  seccompProfile:
-    type: RuntimeDefault
-containerSecurityContext:
-  allowPrivilegeEscalation: false
-  capabilities:
-    drop:
-      - ALL
-  readOnlyRootFilesystem: true
+container:
+  port: 8080
+  environment:
+    SPRING_PROFILES_ACTIVE:
+      value: prod
+    GATEWAY_SERVER_PORT:
+      value: "8080"
+    GATEWAY_KEYCLOAK_ISSUER_URI:
+      value: ""
+      required: true
+    GATEWAY_OAUTH_CLIENT_ID:
+      value: click-to-translate-web
+    GATEWAY_OAUTH_CLIENT_SECRET:
+      secretKeyRef:
+        name: click-to-translate-runtime
+        key: gateway-oauth-client-secret
+    GATEWAY_REDIS_HOST:
+      value: ""
+      required: true
+    GATEWAY_REDIS_PORT:
+      value: "6379"
+    GATEWAY_REDIS_PASSWORD:
+      secretKeyRef:
+        name: click-to-translate-runtime
+        key: redis-password
+    GATEWAY_REDIS_SSL_ENABLED:
+      value: "false"
+    GATEWAY_BACKEND_SEGMENT_BASE_URL:
+      value: http://click-to-translate-backend:8080
+    GATEWAY_BACKEND_TRANSLATE_BASE_URL:
+      value: http://click-to-translate-backend:8080
+    GATEWAY_BACKEND_VOCABULARY_BASE_URL:
+      value: http://click-to-translate-backend:8080
+    GATEWAY_ALLOWED_ORIGIN_1:
+      value: ""
+      required: true
+    GATEWAY_ALLOWED_ORIGIN_2:
+      value: ""
+      required: true
+    GATEWAY_ALLOWED_ORIGIN_3:
+      value: ""
+      required: true
+    GATEWAY_ALLOWED_ORIGIN_4:
+      value: ""
+      required: true
+    GATEWAY_SESSION_TIMEOUT:
+      value: 24h
+    GATEWAY_SESSION_COOKIE_NAME:
+      value: CTTSESSIONID
+    GATEWAY_SESSION_COOKIE_MAX_AGE:
+      value: 24h
+    GATEWAY_SESSION_COOKIE_SECURE:
+      value: "true"
+    GATEWAY_SESSION_COOKIE_SAME_SITE:
+      value: Lax
+  volumeMounts:
+    - name: tmp
+      mountPath: /tmp
+service:
+  port: 8080
+probes:
+  liveness:
+    path: /actuator/health/liveness
+    initialDelaySeconds: 30
+  readiness:
+    path: /actuator/health/readiness
+    initialDelaySeconds: 10
 resources:
   requests:
     cpu: 100m
@@ -29,45 +74,20 @@ resources:
   limits:
     cpu: 750m
     memory: 768Mi
-autoscaling:
-  enabled: false
-  minReplicas: 2
-  maxReplicas: 5
-  targetCPUUtilizationPercentage: 75
-podDisruptionBudget:
-  enabled: true
-  minAvailable: 1
-configuration:
-  keycloak:
-    issuerUrl: https://auth.example.invalid/realms/click-to-translate
-    clientId: click-to-translate-web
-  redis:
-    host: redis.example.invalid
-    port: 6379
-    sslEnabled: true
-  backend:
-    baseUrl: http://click-to-translate-backend:8080
-  allowedOrigins:
-    - https://translate.example.invalid
-    - chrome-extension://replace-me
-    - moz-extension://replace-me
-    - https://preview.example.invalid
-session:
-  timeout: 24h
-  cookieName: CTTSESSIONID
-  cookieMaxAge: 24h
-  cookieSecure: true
-  cookieSameSite: Lax
-secrets:
-  existingSecret: click-to-translate-runtime
-  keys:
-    oauthClientSecret: gateway-oauth-client-secret
-    redisPassword: redis-password
+volumes:
+  - name: tmp
+    emptyDir: {}
 ingress:
-  enabled: true
-  className: nginx
-  annotations: {}
-  host: translate.example.invalid
-  tls:
-    enabled: true
-    secretName: click-to-translate-tls
+  paths:
+    - path: /auth
+      pathType: Prefix
+    - path: /oauth2
+      pathType: Prefix
+    - path: /login
+      pathType: Prefix
+    - path: /segment
+      pathType: Prefix
+    - path: /translate
+      pathType: Prefix
+    - path: /vocabulary
+      pathType: Prefix

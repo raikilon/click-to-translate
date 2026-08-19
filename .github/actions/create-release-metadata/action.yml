@@ -16,6 +16,17 @@ runs:
         COMPONENTS: ${{ inputs.components }}
       run: |
         mkdir -p release
+        values=$(jq --null-input \
+          --arg backend "$(sha256sum backend/helm/values.yaml | cut --delimiter=' ' --fields=1)" \
+          --arg gateway "$(sha256sum gateway/helm/values.yaml | cut --delimiter=' ' --fields=1)" \
+          --arg lemmatizer "$(sha256sum lemmatizer-service/helm/values.yaml | cut --delimiter=' ' --fields=1)" \
+          --arg web "$(sha256sum web-app/helm/values.yaml | cut --delimiter=' ' --fields=1)" \
+          '[
+            {component: "backend", path: "backend/helm/values.yaml", sha256: $backend},
+            {component: "gateway", path: "gateway/helm/values.yaml", sha256: $gateway},
+            {component: "lemmatizer", path: "lemmatizer-service/helm/values.yaml", sha256: $lemmatizer},
+            {component: "web", path: "web-app/helm/values.yaml", sha256: $web}
+          ]')
         jq --null-input \
           --arg version "$VERSION" \
           --arg commit "$GITHUB_SHA" \
@@ -28,7 +39,8 @@ runs:
           --arg lemmatizerDigest "$LEMMATIZER_DIGEST" \
           --arg webImage "$WEB_IMAGE" \
           --arg webDigest "$WEB_DIGEST" \
-          '{version: $version, commit: $commit, components: $components, images: [
+          --argjson values "$values" \
+          '{version: $version, commit: $commit, components: $components, values: $values, images: [
             {component: "backend", image: $backendImage, digest: $backendDigest},
             {component: "gateway", image: $gatewayImage, digest: $gatewayDigest},
             {component: "lemmatizer", image: $lemmatizerImage, digest: $lemmatizerDigest},

@@ -28,7 +28,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       image_matrix: ${{ steps.detect.outputs.image-matrix }}
-      component_matrix: ${{ steps.detect.outputs.component-matrix }}
       components: ${{ steps.detect.outputs.components }}
       has_images: ${{ steps.detect.outputs.has-images }}
       has_components: ${{ steps.detect.outputs.has-components }}
@@ -71,22 +70,6 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           attest: "true"
 
-  charts:
-    needs: changes
-    if: needs.changes.outputs.has_components == 'true'
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.changes.outputs.component_matrix) }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - uses: ./.github/actions/package-helm
-        with:
-          component: ${{ matrix.component }}
-          chart: ${{ matrix.chart }}
-          version: ${{ needs.changes.outputs.version }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-
   extension:
     needs: changes
     if: needs.changes.outputs.web == 'true'
@@ -102,9 +85,8 @@ jobs:
     needs:
       - changes
       - images
-      - charts
       - extension
-    if: always() && needs.changes.outputs.has_components == 'true' && needs.changes.result == 'success' && needs.images.result == 'success' && needs.charts.result == 'success' && (needs.extension.result == 'success' || needs.extension.result == 'skipped')
+    if: always() && needs.changes.outputs.has_components == 'true' && needs.changes.result == 'success' && needs.images.result == 'success' && (needs.extension.result == 'success' || needs.extension.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
