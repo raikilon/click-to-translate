@@ -1,0 +1,228 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "images",
+    "configuration",
+    "secrets",
+    "ingress"
+  ],
+  "properties": {
+    "images": {
+      "type": "object",
+      "required": [
+        "backend",
+        "gateway",
+        "lemmatizer",
+        "web"
+      ],
+      "properties": {
+        "backend": {
+          "$ref": "#/$defs/image"
+        },
+        "gateway": {
+          "$ref": "#/$defs/image"
+        },
+        "lemmatizer": {
+          "$ref": "#/$defs/image"
+        },
+        "web": {
+          "$ref": "#/$defs/image"
+        }
+      }
+    },
+    "configuration": {
+      "type": "object",
+      "required": [
+        "publicUrl",
+        "database",
+        "keycloak",
+        "redis",
+        "allowedOrigins"
+      ],
+      "properties": {
+        "publicUrl": {
+          "type": "string",
+          "format": "uri"
+        },
+        "database": {
+          "type": "object",
+          "required": [
+            "url",
+            "username"
+          ],
+          "properties": {
+            "url": {
+              "type": "string",
+              "minLength": 1
+            },
+            "username": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "keycloak": {
+          "type": "object",
+          "required": [
+            "issuerUrl",
+            "tokenUrl",
+            "jwksUrl",
+            "gatewayClientId",
+            "lemmatizerClientId",
+            "lemmatizerScope"
+          ],
+          "properties": {
+            "issuerUrl": {
+              "type": "string",
+              "format": "uri"
+            },
+            "tokenUrl": {
+              "type": "string",
+              "format": "uri"
+            },
+            "jwksUrl": {
+              "type": "string",
+              "format": "uri"
+            },
+            "gatewayClientId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "lemmatizerClientId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "lemmatizerScope": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "redis": {
+          "type": "object",
+          "required": [
+            "host",
+            "port",
+            "sslEnabled"
+          ],
+          "properties": {
+            "host": {
+              "type": "string",
+              "minLength": 1
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "sslEnabled": {
+              "type": "boolean"
+            }
+          }
+        },
+        "allowedOrigins": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "secrets": {
+      "type": "object",
+      "required": [
+        "existingSecret",
+        "keys"
+      ],
+      "properties": {
+        "existingSecret": {
+          "type": "string",
+          "minLength": 1
+        },
+        "keys": {
+          "type": "object",
+          "required": [
+            "databasePassword",
+            "gatewayOAuthClientSecret",
+            "backendLemmatizerClientSecret",
+            "deeplAuthKey",
+            "redisPassword"
+          ],
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "ingress": {
+      "type": "object",
+      "required": [
+        "enabled",
+        "host",
+        "tls"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "host": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tls": {
+          "type": "object",
+          "required": [
+            "enabled",
+            "secretName"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "secretName": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "image": {
+      "type": "object",
+      "required": [
+        "repository",
+        "tag",
+        "digest",
+        "pullPolicy"
+      ],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^$|^sha256:[a-f0-9]{64}$"
+        },
+        "pullPolicy": {
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,160 @@
+nameOverride: ""
+fullnameOverride: ""
+
+imagePullSecrets: []
+
+serviceAccount:
+  create: true
+  automount: false
+  name: ""
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+  readOnlyRootFilesystem: true
+
+images:
+  backend:
+    repository: ghcr.io/example/click-to-translate-backend
+    tag: latest
+    digest: ""
+    pullPolicy: IfNotPresent
+  gateway:
+    repository: ghcr.io/example/click-to-translate-gateway
+    tag: latest
+    digest: ""
+    pullPolicy: IfNotPresent
+  lemmatizer:
+    repository: ghcr.io/example/click-to-translate-lemmatizer
+    tag: latest
+    digest: ""
+    pullPolicy: IfNotPresent
+  web:
+    repository: ghcr.io/example/click-to-translate-web
+    tag: latest
+    digest: ""
+    pullPolicy: IfNotPresent
+
+backend:
+  replicaCount: 2
+  port: 8080
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 75
+
+gateway:
+  replicaCount: 2
+  port: 8080
+  session:
+    timeout: 24h
+    cookieName: CTTSESSIONID
+    cookieMaxAge: 24h
+    cookieSecure: true
+    cookieSameSite: Lax
+  resources:
+    requests:
+      cpu: 100m
+      memory: 384Mi
+    limits:
+      cpu: 750m
+      memory: 768Mi
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 75
+
+lemmatizer:
+  replicaCount: 2
+  port: 8000
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 75
+
+web:
+  replicaCount: 2
+  port: 8080
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      cpu: 250m
+      memory: 128Mi
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 75
+
+configuration:
+  publicUrl: https://translate.example.com
+  database:
+    url: jdbc:postgresql://postgres.example.com:5432/click_to_translate
+    username: click_to_translate
+  keycloak:
+    issuerUrl: https://auth.example.com/realms/click-to-translate
+    tokenUrl: https://auth.example.com/realms/click-to-translate/protocol/openid-connect/token
+    jwksUrl: https://auth.example.com/realms/click-to-translate/protocol/openid-connect/certs
+    gatewayClientId: click-to-translate-web
+    lemmatizerClientId: click-to-translate-backend
+    lemmatizerScope: lemmatize
+  redis:
+    host: redis.example.com
+    port: 6379
+    sslEnabled: true
+  allowedOrigins:
+    - https://translate.example.com
+    - chrome-extension://replace-me
+    - moz-extension://replace-me
+    - https://preview.example.com
+
+secrets:
+  existingSecret: click-to-translate-runtime
+  keys:
+    databasePassword: database-password
+    gatewayOAuthClientSecret: gateway-oauth-client-secret
+    backendLemmatizerClientSecret: backend-lemmatizer-client-secret
+    deeplAuthKey: deepl-auth-key
+    redisPassword: redis-password
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations: {}
+  host: translate.example.com
+  tls:
+    enabled: true
+    secretName: click-to-translate-tls
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1

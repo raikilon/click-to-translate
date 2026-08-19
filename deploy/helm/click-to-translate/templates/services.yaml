@@ -1,0 +1,21 @@
+{{- $root := . -}}
+{{- range $name, $component := dict "backend" .Values.backend "gateway" .Values.gateway "lemmatizer" .Values.lemmatizer "web" .Values.web }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "click-to-translate.fullname" $root }}-{{ $name }}
+  labels:
+    {{- include "click-to-translate.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: {{ $component.port }}
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- include "click-to-translate.selectorLabels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $name }}
+{{- end }}

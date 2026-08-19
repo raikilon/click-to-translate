@@ -1,0 +1,27 @@
+{{- $root := . -}}
+{{- range $name, $component := dict "backend" .Values.backend "gateway" .Values.gateway "lemmatizer" .Values.lemmatizer "web" .Values.web }}
+{{- if $component.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "click-to-translate.fullname" $root }}-{{ $name }}
+  labels:
+    {{- include "click-to-translate.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $name }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "click-to-translate.fullname" $root }}-{{ $name }}
+  minReplicas: {{ $component.autoscaling.minReplicas }}
+  maxReplicas: {{ $component.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $component.autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}
+{{- end }}

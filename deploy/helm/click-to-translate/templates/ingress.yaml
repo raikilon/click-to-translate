@@ -1,0 +1,73 @@
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "click-to-translate.fullname" . }}
+  labels:
+    {{- include "click-to-translate.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ .Values.ingress.host | quote }}
+      secretName: {{ .Values.ingress.tls.secretName }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: /auth
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "click-to-translate.fullname" . }}-gateway
+                port:
+                  name: http
+          - path: /oauth2
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "click-to-translate.fullname" . }}-gateway
+                port:
+                  name: http
+          - path: /login
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "click-to-translate.fullname" . }}-gateway
+                port:
+                  name: http
+          - path: /segment
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "click-to-translate.fullname" . }}-gateway
+                port:
+                  name: http
+          - path: /translate
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "click-to-translate.fullname" . }}-gateway
+                port:
+                  name: http
+          - path: /vocabulary
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "click-to-translate.fullname" . }}-gateway
+                port:
+                  name: http
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "click-to-translate.fullname" . }}-web
+                port:
+                  name: http
+{{- end }}
