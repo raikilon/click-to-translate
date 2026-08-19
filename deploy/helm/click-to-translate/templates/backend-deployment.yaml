@@ -46,9 +46,23 @@ spec:
             - name: SPRING_PROFILES_ACTIVE
               value: prod
             - name: SPRING_DATASOURCE_URL
+              {{- if .Values.secrets.keys.databaseUrl }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: {{ .Values.secrets.keys.databaseUrl }}
+              {{- else }}
               value: {{ .Values.configuration.database.url | quote }}
+              {{- end }}
             - name: SPRING_DATASOURCE_USERNAME
+              {{- if .Values.secrets.keys.databaseUsername }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: {{ .Values.secrets.keys.databaseUsername }}
+              {{- else }}
               value: {{ .Values.configuration.database.username | quote }}
+              {{- end }}
             - name: SPRING_DATASOURCE_PASSWORD
               valueFrom:
                 secretKeyRef:

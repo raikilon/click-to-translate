@@ -12,6 +12,8 @@ The chart never creates or stores secret values. Before installation, create the
 - `deepl-auth-key`
 - `redis-password`
 
+Managed environments may additionally set `secrets.keys.databaseUrl` and `secrets.keys.databaseUsername`. When configured, the backend reads those values from the existing Secret instead of Helm values.
+
 The preferred production flow is an external secret operator backed by a dedicated secret manager. GitHub Environment secrets can be used by a deployment workflow to create the Kubernetes Secret, but they must never be written to Helm values, workflow output, Terraform or OpenTofu state, or repository files.
 
 ## Immutable deployment
@@ -41,3 +43,5 @@ Environment-specific values should live in the infrastructure repository. Keep o
 ## Pull request previews
 
 `previewDependencies.enabled` adds disposable PostgreSQL and Redis Deployments backed by `emptyDir`. Use it only in isolated pull request namespaces. Integration and production must keep it disabled and use managed services. A preview reuses the most recent `main` digest for unchanged application components and replaces only the digests built by that pull request.
+
+The official publish workflow updates a moving `main` tag only as a lookup index. Integration and production deployments resolve that tag to a digest before installing the chart. Immutable version and commit tags remain the release records, and Kubernetes always receives digest references.

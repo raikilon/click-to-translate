@@ -24,6 +24,7 @@ concurrency:
 
 jobs:
   changes:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       image_matrix: ${{ steps.detect.outputs.image_matrix }}
@@ -243,3 +244,126 @@ jobs:
           path: release/release-${{ needs.changes.outputs.version }}.json
           retention-days: 90
           if-no-files-found: error
+
+  integration:
+    needs:
+      - changes
+      - release-metadata
+    if: github.ref == 'refs/heads/main' && needs.release-metadata.result == 'success'
+    environment:
+      name: integration
+      url: https://${{ vars.INTEGRATION_HOST }}
+    runs-on: ubuntu-latest
+    env:
+      HELM_VERSION: 4.2.2
+      NAMESPACE: click-to-translate-integration
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - if: needs.changes.outputs.has_images == 'true'
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          pattern: image-*-${{ github.sha }}
+          path: images
+          merge-multiple: true
+      - env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          repository=$(echo "$REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          for component in backend gateway lemmatizer web; do
+            image="ghcr.io/${repository}-${component}"
+            metadata="images/${component}.json"
+            if [[ -f "$metadata" ]]; then
+              digest=$(jq --raw-output '.digest' "$metadata")
+            else
+              digest=$(docker buildx imagetools inspect "$image:main" --format '{{json .Manifest.Digest}}' | jq --raw-output '.')
+            fi
+            echo "${component^^}_IMAGE=$image" >> "$GITHUB_ENV"
+            echo "${component^^}_DIGEST=$digest" >> "$GITHUB_ENV"
+          done
+      - run: |
+          curl --fail --silent --show-error --location --output helm.tar.gz "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz"
+          curl --fail --silent --show-error --location --output helm.sha256 "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz.sha256sum"
+          echo "$(cut -d ' ' -f 1 helm.sha256)  helm.tar.gz" | sha256sum --check
+          tar --extract --gzip --file helm.tar.gz
+          sudo install linux-amd64/helm /usr/local/bin/helm
+      - env:
+          KUBECONFIG_BASE64: ${{ secrets.KUBECONFIG_BASE64 }}
+        run: |
+          printf '%s' "$KUBECONFIG_BASE64" | base64 --decode > "$RUNNER_TEMP/kubeconfig.yaml"
+          echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig.yaml" >> "$GITHUB_ENV"
+      - env:
+          GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+          GHCR_PULL_USERNAME: ${{ secrets.GHCR_PULL_USERNAME }}
+        run: |
+          kubectl --namespace "$NAMESPACE" create secret docker-registry ghcr \
+            --docker-server=ghcr.io \
+            --docker-username="$GHCR_PULL_USERNAME" \
+            --docker-password="$GHCR_PULL_TOKEN" \
+            --dry-run=client --output=yaml | kubectl apply --filename=-
+      - env:
+          CHROME_EXTENSION_ORIGIN: ${{ vars.CHROME_EXTENSION_ORIGIN }}
+          FIREFOX_EXTENSION_ORIGIN: ${{ vars.FIREFOX_EXTENSION_ORIGIN }}
+          INTEGRATION_HOST: ${{ vars.INTEGRATION_HOST }}
+          KEYCLOAK_ISSUER: ${{ vars.INTEGRATION_KEYCLOAK_ISSUER }}
+          PREVIEW_ORIGIN: ${{ vars.PREVIEW_ORIGIN }}
+          REDIS_HOST: ${{ vars.INTEGRATION_REDIS_HOST }}
+          REDIS_PORT: ${{ vars.INTEGRATION_REDIS_PORT }}
+          REDIS_SSL_ENABLED: ${{ vars.INTEGRATION_REDIS_SSL_ENABLED }}
+        run: |
+          helm upgrade --install click-to-translate deploy/helm/click-to-translate \
+            --namespace "$NAMESPACE" \
+            --atomic \
+            --cleanup-on-fail \
+            --wait \
+            --timeout 15m \
+            --set imagePullSecrets[0].name=ghcr \
+            --set-string images.backend.repository="$BACKEND_IMAGE" \
+            --set-string images.backend.digest="$BACKEND_DIGEST" \
+            --set-string images.gateway.repository="$GATEWAY_IMAGE" \
+            --set-string images.gateway.digest="$GATEWAY_DIGEST" \
+            --set-string images.lemmatizer.repository="$LEMMATIZER_IMAGE" \
+            --set-string images.lemmatizer.digest="$LEMMATIZER_DIGEST" \
+            --set-string images.web.repository="$WEB_IMAGE" \
+            --set-string images.web.digest="$WEB_DIGEST" \
+            --set-string secrets.keys.databaseUrl=database-url \
+            --set-string secrets.keys.databaseUsername=database-username \
+            --set-string configuration.publicUrl="https://$INTEGRATION_HOST" \
+            --set-string configuration.keycloak.issuerUrl="$KEYCLOAK_ISSUER" \
+            --set-string configuration.keycloak.tokenUrl="$KEYCLOAK_ISSUER/protocol/openid-connect/token" \
+            --set-string configuration.keycloak.jwksUrl="$KEYCLOAK_ISSUER/protocol/openid-connect/certs" \
+            --set-string configuration.redis.host="$REDIS_HOST" \
+            --set configuration.redis.port="$REDIS_PORT" \
+            --set configuration.redis.sslEnabled="$REDIS_SSL_ENABLED" \
+            --set-string configuration.allowedOrigins[0]="https://$INTEGRATION_HOST" \
+            --set-string configuration.allowedOrigins[1]="$CHROME_EXTENSION_ORIGIN" \
+            --set-string configuration.allowedOrigins[2]="$FIREFOX_EXTENSION_ORIGIN" \
+            --set-string configuration.allowedOrigins[3]="$PREVIEW_ORIGIN" \
+            --set-string ingress.host="$INTEGRATION_HOST" \
+            --set-string ingress.tls.secretName=click-to-translate-integration-tls \
+            --set-string ingress.annotations.cert-manager\.io/cluster-issuer=letsencrypt
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web-app/package-lock.json
+      - working-directory: web-app
+        run: npm ci
+      - working-directory: web-app
+        run: npx playwright install --with-deps chromium
+      - working-directory: web-app
+        env:
+          E2E_BASE_URL: https://${{ vars.INTEGRATION_HOST }}
+        run: npm run test:e2e
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: integration-e2e-${{ needs.changes.outputs.version }}
+          path: web-app/playwright-report
+          retention-days: 30
+          if-no-files-found: ignore
