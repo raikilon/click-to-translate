@@ -1,0 +1,26 @@
+name: Resolve application images
+description: Export immutable image repositories and digests from metadata or the main tag
+inputs:
+  metadata-directory:
+    description: Directory containing optional component JSON metadata
+    required: false
+    default: images
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        METADATA_DIRECTORY: ${{ inputs.metadata-directory }}
+      run: |
+        repository=$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+        for component in backend gateway lemmatizer web; do
+          image="ghcr.io/${repository}-${component}"
+          metadata="${METADATA_DIRECTORY}/${component}.json"
+          if [[ -f "$metadata" ]]; then
+            digest=$(jq --raw-output '.digest' "$metadata")
+          else
+            digest=$(docker buildx imagetools inspect "$image:main" --format '{{json .Manifest.Digest}}' | jq --raw-output '.')
+          fi
+          echo "${component^^}_IMAGE=$image" >> "$GITHUB_ENV"
+          echo "${component^^}_DIGEST=$digest" >> "$GITHUB_ENV"
+        done

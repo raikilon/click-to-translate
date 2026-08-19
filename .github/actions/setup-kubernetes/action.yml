@@ -1,0 +1,43 @@
+name: Configure Kubernetes
+description: Decode kubeconfig and optionally apply the GHCR pull secret
+inputs:
+  kubeconfig-base64:
+    description: Base64-encoded kubeconfig
+    required: true
+  namespace:
+    description: Target namespace
+    required: true
+  create-namespace:
+    description: Create the namespace when it does not exist
+    required: false
+    default: "false"
+  ghcr-username:
+    description: GHCR pull username
+    required: false
+  ghcr-token:
+    description: GHCR pull token
+    required: false
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        KUBECONFIG_BASE64: ${{ inputs.kubeconfig-base64 }}
+        NAMESPACE: ${{ inputs.namespace }}
+        CREATE_NAMESPACE: ${{ inputs.create-namespace }}
+        GHCR_PULL_USERNAME: ${{ inputs.ghcr-username }}
+        GHCR_PULL_TOKEN: ${{ inputs.ghcr-token }}
+      run: |
+        printf '%s' "$KUBECONFIG_BASE64" | base64 --decode > "$RUNNER_TEMP/kubeconfig.yaml"
+        echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig.yaml" >> "$GITHUB_ENV"
+        export KUBECONFIG="$RUNNER_TEMP/kubeconfig.yaml"
+        if [[ "$CREATE_NAMESPACE" == "true" ]]; then
+          kubectl create namespace "$NAMESPACE" --dry-run=client --output=yaml | kubectl apply --filename=-
+        fi
+        if [[ -n "$GHCR_PULL_USERNAME" && -n "$GHCR_PULL_TOKEN" ]]; then
+          kubectl --namespace "$NAMESPACE" create secret docker-registry ghcr \
+            --docker-server=ghcr.io \
+            --docker-username="$GHCR_PULL_USERNAME" \
+            --docker-password="$GHCR_PULL_TOKEN" \
+            --dry-run=client --output=yaml | kubectl apply --filename=-
+        fi

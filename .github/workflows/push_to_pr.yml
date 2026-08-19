@@ -24,21 +24,10 @@ jobs:
         with:
           fetch-depth: 0
       - id: detect
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          changed() {
-            if git diff --quiet "$BASE_SHA" HEAD -- "$@" .github/workflows/ci.yml; then
-              echo false
-            else
-              echo true
-            fi
-          }
-          echo "backend=$(changed backend)" >> "$GITHUB_OUTPUT"
-          echo "gateway=$(changed gateway)" >> "$GITHUB_OUTPUT"
-          echo "lemmatizer=$(changed lemmatizer-service)" >> "$GITHUB_OUTPUT"
-          echo "web=$(changed web-app)" >> "$GITHUB_OUTPUT"
-          echo "helm=$(changed deploy/helm)" >> "$GITHUB_OUTPUT"
+        uses: ./.github/actions/detect-components
+        with:
+          base-sha: ${{ github.event.pull_request.base.sha }}
+          workflow-files: .github/workflows/push_to_pr.yml
 
   backend:
     needs: changes
@@ -46,14 +35,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+      - uses: ./.github/actions/verify-component
         with:
-          distribution: temurin
-          java-version: "25"
-          cache: maven
-          cache-dependency-path: backend/pom.xml
-      - working-directory: backend
-        run: mvn -B -ntp clean install
+          component: backend
 
   gateway:
     needs: changes
@@ -61,14 +45,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+      - uses: ./.github/actions/verify-component
         with:
-          distribution: temurin
-          java-version: "25"
-          cache: maven
-          cache-dependency-path: gateway/pom.xml
-      - working-directory: gateway
-        run: mvn -B -ntp clean install
+          component: gateway
 
   lemmatizer:
     needs: changes
@@ -76,16 +55,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      - uses: ./.github/actions/verify-component
         with:
-          python-version: "3.13"
-          cache: pip
-          cache-dependency-path: lemmatizer-service/requirements.txt
-      - working-directory: lemmatizer-service
-        run: |
-          python -m pip install --disable-pip-version-check -r requirements.txt
-          python -m pip check
-          python -m compileall -q app
+          component: lemmatizer
 
   web:
     needs: changes
@@ -93,42 +65,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+      - uses: ./.github/actions/verify-component
         with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: web-app/package-lock.json
-      - working-directory: web-app
-        run: npm ci
-      - working-directory: web-app
-        run: npm test -- --watch=false
-      - working-directory: web-app
-        run: npm run test:extension
-      - working-directory: web-app
-        run: npm run build:prod
-      - working-directory: web-app
-        env:
-          WXT_API_BASE_URL: https://example.invalid
-        run: |
-          npm run build:extension
-          npm run build:extension:firefox
+          component: web
 
   helm:
     needs: changes
     if: needs.changes.outputs.helm == 'true'
     runs-on: ubuntu-latest
-    env:
-      HELM_VERSION: 4.2.2
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - run: |
-          curl --fail --silent --show-error --location --output helm.tar.gz "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz"
-          curl --fail --silent --show-error --location --output helm.sha256 "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz.sha256sum"
-          echo "$(cut -d ' ' -f 1 helm.sha256)  helm.tar.gz" | sha256sum --check
-          tar --extract --gzip --file helm.tar.gz
-          sudo install linux-amd64/helm /usr/local/bin/helm
-          helm lint deploy/helm/click-to-translate --strict
-          helm template pull-request deploy/helm/click-to-translate > /dev/null
+      - uses: ./.github/actions/verify-component
+        with:
+          component: helm
 
   required:
     if: always()

@@ -21,33 +21,17 @@ jobs:
     if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     outputs:
-      image_matrix: ${{ steps.detect.outputs.image_matrix }}
-      has_images: ${{ steps.detect.outputs.has_images }}
+      image_matrix: ${{ steps.detect.outputs.image-matrix }}
+      has_images: ${{ steps.detect.outputs.has-images }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           fetch-depth: 0
       - id: detect
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          matrix='[]'
-          changed() {
-            ! git diff --quiet "$BASE_SHA" HEAD -- "$1" .github/workflows/preview.yml .github/workflows/push_to_main.yml
-          }
-          add_image() {
-            matrix=$(jq --compact-output \
-              --arg component "$1" \
-              --arg context "$2" \
-              --arg dockerfile "$3" \
-              '. + [{component: $component, context: $context, dockerfile: $dockerfile}]' <<< "$matrix")
-          }
-          if changed backend; then add_image backend backend backend/Dockerfile; fi
-          if changed gateway; then add_image gateway gateway gateway/Dockerfile; fi
-          if changed lemmatizer-service; then add_image lemmatizer lemmatizer-service lemmatizer-service/Dockerfile; fi
-          if changed web-app; then add_image web web-app web-app/Dockerfile; fi
-          echo "image_matrix={\"include\":${matrix}}" >> "$GITHUB_OUTPUT"
-          echo "has_images=$(jq --raw-output 'length > 0' <<< "$matrix")" >> "$GITHUB_OUTPUT"
+        uses: ./.github/actions/detect-components
+        with:
+          base-sha: ${{ github.event.pull_request.base.sha }}
+          workflow-files: .github/workflows/preview.yml .github/workflows/push_to_main.yml
 
   images:
     needs: changes
@@ -58,50 +42,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+      - uses: ./.github/actions/publish-image
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
-      - id: metadata
-        env:
-          COMPONENT: ${{ matrix.component }}
-        run: |
-          repository=$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
-          echo "image=ghcr.io/${repository}-${COMPONENT}" >> "$GITHUB_OUTPUT"
-      - id: build
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
-        with:
+          component: ${{ matrix.component }}
           context: ${{ matrix.context }}
-          file: ${{ matrix.dockerfile }}
-          push: true
-          tags: ${{ steps.metadata.outputs.image }}:pr-${{ github.event.pull_request.number }}-${{ github.sha }}
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha,scope=${{ matrix.component }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
-          provenance: mode=max
-          sbom: true
-      - env:
-          COMPONENT: ${{ matrix.component }}
-          DIGEST: ${{ steps.build.outputs.digest }}
-          IMAGE: ${{ steps.metadata.outputs.image }}
-        run: |
-          mkdir metadata
-          jq --null-input \
-            --arg component "$COMPONENT" \
-            --arg image "$IMAGE" \
-            --arg digest "$DIGEST" \
-            '{component: $component, image: $image, digest: $digest}' \
-            > "metadata/${COMPONENT}.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: preview-image-${{ matrix.component }}-${{ github.sha }}
-          path: metadata/${{ matrix.component }}.json
+          dockerfile: ${{ matrix.dockerfile }}
+          tag-suffixes: pr-${{ github.event.pull_request.number }}-${{ github.sha }}
+          artifact-prefix: preview-image
           retention-days: 7
-          if-no-files-found: error
+          token: ${{ secrets.GITHUB_TOKEN }}
 
   deploy:
     needs:
@@ -129,145 +78,33 @@ jobs:
           pattern: preview-image-*-${{ github.sha }}
           path: images
           merge-multiple: true
-      - env:
-          REPOSITORY: ${{ github.repository }}
-        run: |
-          repository=$(echo "$REPOSITORY" | tr '[:upper:]' '[:lower:]')
-          for component in backend gateway lemmatizer web; do
-            image="ghcr.io/${repository}-${component}"
-            metadata="images/${component}.json"
-            if [[ -f "$metadata" ]]; then
-              digest=$(jq --raw-output '.digest' "$metadata")
-            else
-              digest=$(docker buildx imagetools inspect "$image:main" --format '{{json .Manifest.Digest}}' | jq --raw-output '.')
-            fi
-            echo "${component^^}_IMAGE=$image" >> "$GITHUB_ENV"
-            echo "${component^^}_DIGEST=$digest" >> "$GITHUB_ENV"
-          done
-      - env:
-          KUBECONFIG_BASE64: ${{ secrets.KUBECONFIG_BASE64 }}
-        run: |
-          printf '%s' "$KUBECONFIG_BASE64" | base64 --decode > "$RUNNER_TEMP/kubeconfig.yaml"
-          echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig.yaml" >> "$GITHUB_ENV"
-      - env:
-          BACKEND_LEMMATIZER_CLIENT_SECRET: ${{ secrets.BACKEND_LEMMATIZER_CLIENT_SECRET }}
-          DEEPL_AUTH_KEY: ${{ secrets.DEEPL_AUTH_KEY }}
-          GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
-          GHCR_PULL_USERNAME: ${{ secrets.GHCR_PULL_USERNAME }}
-        run: |
-          kubectl create namespace "$NAMESPACE" --dry-run=client --output=yaml | kubectl apply --filename=-
-          kubectl --namespace "$NAMESPACE" create secret docker-registry ghcr \
-            --docker-server=ghcr.io \
-            --docker-username="$GHCR_PULL_USERNAME" \
-            --docker-password="$GHCR_PULL_TOKEN" \
-            --dry-run=client --output=yaml | kubectl apply --filename=-
-          if ! kubectl --namespace "$NAMESPACE" get secret click-to-translate-runtime > /dev/null 2>&1; then
-            database_password=$(openssl rand -base64 32)
-            gateway_oauth_client_secret=$(openssl rand -base64 32)
-            redis_password=$(openssl rand -base64 32)
-            kubectl --namespace "$NAMESPACE" create secret generic click-to-translate-runtime \
-              --from-literal=database-password="$database_password" \
-              --from-literal=gateway-oauth-client-secret="$gateway_oauth_client_secret" \
-              --from-literal=backend-lemmatizer-client-secret="$BACKEND_LEMMATIZER_CLIENT_SECRET" \
-              --from-literal=deepl-auth-key="$DEEPL_AUTH_KEY" \
-              --from-literal=redis-password="$redis_password"
-          fi
-      - env:
-          KEYCLOAK_ISSUER: ${{ vars.PREVIEW_KEYCLOAK_ISSUER }}
-          KEYCLOAK_PREVIEW_PROVISIONER_CLIENT_SECRET: ${{ secrets.KEYCLOAK_PREVIEW_PROVISIONER_CLIENT_SECRET }}
-        run: |
-          keycloak_base="${KEYCLOAK_ISSUER%%/realms/*}"
-          client_id="click-to-translate-web-pr-${{ github.event.pull_request.number }}"
-          client_secret=$(kubectl --namespace "$NAMESPACE" get secret click-to-translate-runtime --output=jsonpath='{.data.gateway-oauth-client-secret}' | base64 --decode)
-          admin_token=$(curl --fail --silent --show-error \
-            --data-urlencode grant_type=client_credentials \
-            --data-urlencode client_id=preview-provisioner \
-            --data-urlencode "client_secret=$KEYCLOAK_PREVIEW_PROVISIONER_CLIENT_SECRET" \
-            "$keycloak_base/realms/click-to-translate/protocol/openid-connect/token" | jq --raw-output '.access_token')
-          jq --null-input \
-            --arg clientId "$client_id" \
-            --arg secret "$client_secret" \
-            --arg redirectUri "https://$PREVIEW_HOST/login/oauth2/code/keycloak" \
-            --arg webOrigin "https://$PREVIEW_HOST" \
-            '{clientId: $clientId, name: $clientId, enabled: true, publicClient: false, secret: $secret, standardFlowEnabled: true, directAccessGrantsEnabled: false, serviceAccountsEnabled: false, redirectUris: [$redirectUri], webOrigins: [$webOrigin]}' \
-            > "$RUNNER_TEMP/keycloak-client.json"
-          client_uuid=$(curl --fail --silent --show-error \
-            --header "Authorization: Bearer $admin_token" \
-            --get --data-urlencode "clientId=$client_id" \
-            "$keycloak_base/admin/realms/click-to-translate/clients" | jq --raw-output '.[0].id // empty')
-          if [[ -n "$client_uuid" ]]; then
-            jq --arg id "$client_uuid" '. + {id: $id}' "$RUNNER_TEMP/keycloak-client.json" > "$RUNNER_TEMP/keycloak-client-update.json"
-            curl --fail --silent --show-error \
-              --request PUT \
-              --header "Authorization: Bearer $admin_token" \
-              --header 'Content-Type: application/json' \
-              --data-binary "@$RUNNER_TEMP/keycloak-client-update.json" \
-              "$keycloak_base/admin/realms/click-to-translate/clients/$client_uuid"
-          else
-            curl --fail --silent --show-error \
-              --request POST \
-              --header "Authorization: Bearer $admin_token" \
-              --header 'Content-Type: application/json' \
-              --data-binary "@$RUNNER_TEMP/keycloak-client.json" \
-              "$keycloak_base/admin/realms/click-to-translate/clients"
-          fi
-      - env:
-          KEYCLOAK_ISSUER: ${{ vars.PREVIEW_KEYCLOAK_ISSUER }}
-        run: |
-          helm upgrade --install preview deploy/helm/click-to-translate \
-            --namespace "$NAMESPACE" \
-            --atomic \
-            --cleanup-on-fail \
-            --wait \
-            --timeout 15m \
-            --set imagePullSecrets[0].name=ghcr \
-            --set-string images.backend.repository="$BACKEND_IMAGE" \
-            --set-string images.backend.digest="$BACKEND_DIGEST" \
-            --set-string images.gateway.repository="$GATEWAY_IMAGE" \
-            --set-string images.gateway.digest="$GATEWAY_DIGEST" \
-            --set-string images.lemmatizer.repository="$LEMMATIZER_IMAGE" \
-            --set-string images.lemmatizer.digest="$LEMMATIZER_DIGEST" \
-            --set-string images.web.repository="$WEB_IMAGE" \
-            --set-string images.web.digest="$WEB_DIGEST" \
-            --set backend.replicaCount=1 \
-            --set gateway.replicaCount=1 \
-            --set lemmatizer.replicaCount=1 \
-            --set web.replicaCount=1 \
-            --set podDisruptionBudget.enabled=false \
-            --set previewDependencies.enabled=true \
-            --set-string configuration.publicUrl="https://$PREVIEW_HOST" \
-            --set-string configuration.database.url="jdbc:postgresql://preview-click-to-translate-postgres:5432/click_to_translate" \
-            --set-string configuration.database.username=click_to_translate \
-            --set-string configuration.keycloak.issuerUrl="$KEYCLOAK_ISSUER" \
-            --set-string configuration.keycloak.tokenUrl="$KEYCLOAK_ISSUER/protocol/openid-connect/token" \
-            --set-string configuration.keycloak.jwksUrl="$KEYCLOAK_ISSUER/protocol/openid-connect/certs" \
-            --set-string configuration.keycloak.gatewayClientId="click-to-translate-web-pr-${{ github.event.pull_request.number }}" \
-            --set-string configuration.redis.host=preview-click-to-translate-redis \
-            --set configuration.redis.sslEnabled=false \
-            --set-string configuration.allowedOrigins[0]="https://$PREVIEW_HOST" \
-            --set-string configuration.allowedOrigins[1]=chrome-extension://replace-me \
-            --set-string configuration.allowedOrigins[2]=moz-extension://replace-me \
-            --set-string configuration.allowedOrigins[3]="https://$PREVIEW_HOST" \
-            --set-string ingress.host="$PREVIEW_HOST" \
-            --set-string ingress.tls.secretName=click-to-translate-preview-tls \
-            --set-string ingress.annotations.cert-manager\.io/cluster-issuer=letsencrypt
-      - run: |
-          curl --fail --show-error --silent \
-            --retry 30 --retry-delay 10 --retry-all-errors \
-            "https://$PREVIEW_HOST/" > /dev/null
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+      - uses: ./.github/actions/resolve-images
+      - uses: ./.github/actions/install-helm
+      - uses: ./.github/actions/setup-kubernetes
         with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: web-app/package-lock.json
-      - working-directory: web-app
-        run: npm ci
-      - working-directory: web-app
-        run: npx playwright install --with-deps chromium
-      - working-directory: web-app
-        env:
-          E2E_BASE_URL: https://${{ env.PREVIEW_HOST }}
-        run: npm run test:e2e
+          kubeconfig-base64: ${{ secrets.KUBECONFIG_BASE64 }}
+          namespace: ${{ env.NAMESPACE }}
+          create-namespace: "true"
+          ghcr-username: ${{ secrets.GHCR_PULL_USERNAME }}
+          ghcr-token: ${{ secrets.GHCR_PULL_TOKEN }}
+      - uses: ./.github/actions/configure-preview
+        with:
+          namespace: ${{ env.NAMESPACE }}
+          host: ${{ env.PREVIEW_HOST }}
+          pull-request-number: ${{ github.event.pull_request.number }}
+          backend-lemmatizer-client-secret: ${{ secrets.BACKEND_LEMMATIZER_CLIENT_SECRET }}
+          deepl-auth-key: ${{ secrets.DEEPL_AUTH_KEY }}
+          keycloak-issuer: ${{ vars.PREVIEW_KEYCLOAK_ISSUER }}
+          keycloak-provisioner-secret: ${{ secrets.KEYCLOAK_PREVIEW_PROVISIONER_CLIENT_SECRET }}
+      - uses: ./.github/actions/deploy-preview
+        with:
+          namespace: ${{ env.NAMESPACE }}
+          host: ${{ env.PREVIEW_HOST }}
+          pull-request-number: ${{ github.event.pull_request.number }}
+          keycloak-issuer: ${{ vars.PREVIEW_KEYCLOAK_ISSUER }}
+      - uses: ./.github/actions/run-e2e
+        with:
+          base-url: https://${{ env.PREVIEW_HOST }}
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -287,32 +124,20 @@ jobs:
     env:
       NAMESPACE: preview-pr-${{ github.event.pull_request.number }}
     steps:
-      - env:
-          KEYCLOAK_ISSUER: ${{ vars.PREVIEW_KEYCLOAK_ISSUER }}
-          KEYCLOAK_PREVIEW_PROVISIONER_CLIENT_SECRET: ${{ secrets.KEYCLOAK_PREVIEW_PROVISIONER_CLIENT_SECRET }}
-        run: |
-          keycloak_base="${KEYCLOAK_ISSUER%%/realms/*}"
-          client_id="click-to-translate-web-pr-${{ github.event.pull_request.number }}"
-          admin_token=$(curl --fail --silent --show-error \
-            --data-urlencode grant_type=client_credentials \
-            --data-urlencode client_id=preview-provisioner \
-            --data-urlencode "client_secret=$KEYCLOAK_PREVIEW_PROVISIONER_CLIENT_SECRET" \
-            "$keycloak_base/realms/click-to-translate/protocol/openid-connect/token" | jq --raw-output '.access_token')
-          client_uuid=$(curl --fail --silent --show-error \
-            --header "Authorization: Bearer $admin_token" \
-            --get --data-urlencode "clientId=$client_id" \
-            "$keycloak_base/admin/realms/click-to-translate/clients" | jq --raw-output '.[0].id // empty')
-          if [[ -n "$client_uuid" ]]; then
-            curl --fail --silent --show-error \
-              --request DELETE \
-              --header "Authorization: Bearer $admin_token" \
-              "$keycloak_base/admin/realms/click-to-translate/clients/$client_uuid"
-          fi
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          path: .automation
       - if: always()
-        env:
-          KUBECONFIG_BASE64: ${{ secrets.KUBECONFIG_BASE64 }}
-        run: |
-          printf '%s' "$KUBECONFIG_BASE64" | base64 --decode > "$RUNNER_TEMP/kubeconfig.yaml"
-          export KUBECONFIG="$RUNNER_TEMP/kubeconfig.yaml"
-          helm uninstall preview --namespace "$NAMESPACE" --wait || true
-          kubectl delete namespace "$NAMESPACE" --wait=false || true
+        uses: ./.automation/.github/actions/setup-kubernetes
+        with:
+          kubeconfig-base64: ${{ secrets.KUBECONFIG_BASE64 }}
+          namespace: ${{ env.NAMESPACE }}
+      - if: always()
+        uses: ./.automation/.github/actions/install-helm
+      - if: always()
+        uses: ./.automation/.github/actions/cleanup-preview
+        with:
+          namespace: ${{ env.NAMESPACE }}
+          pull-request-number: ${{ github.event.pull_request.number }}
+          keycloak-issuer: ${{ vars.PREVIEW_KEYCLOAK_ISSUER }}
+          keycloak-provisioner-secret: ${{ secrets.KEYCLOAK_PREVIEW_PROVISIONER_CLIENT_SECRET }}

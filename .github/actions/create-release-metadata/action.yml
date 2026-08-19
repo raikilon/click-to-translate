@@ -1,0 +1,36 @@
+name: Create release metadata
+description: Collect changed image metadata into the release artifact
+inputs:
+  version:
+    description: Release version
+    required: true
+  has-images:
+    description: Whether image metadata artifacts exist
+    required: true
+runs:
+  using: composite
+  steps:
+    - if: inputs.has-images == 'true'
+      uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+      with:
+        pattern: image-*-${{ github.sha }}
+        path: images
+        merge-multiple: true
+    - shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        mkdir release
+        if compgen -G 'images/*.json' > /dev/null; then images=$(jq --slurp '.' images/*.json); else images='[]'; fi
+        jq --null-input \
+          --arg version "$VERSION" \
+          --arg commit "$GITHUB_SHA" \
+          --argjson images "$images" \
+          '{version: $version, commit: $commit, images: $images}' \
+          > "release/release-${VERSION}.json"
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: release-${{ inputs.version }}
+        path: release/release-${{ inputs.version }}.json
+        retention-days: 90
+        if-no-files-found: error

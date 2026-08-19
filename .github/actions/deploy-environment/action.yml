@@ -1,0 +1,104 @@
+name: Deploy application environment
+description: Upgrade the application Helm release with immutable images
+inputs:
+  namespace:
+    description: Kubernetes namespace
+    required: true
+  host:
+    description: Public application hostname
+    required: true
+  keycloak-issuer:
+    description: Keycloak realm issuer URL
+    required: true
+  redis-host:
+    description: Redis service hostname
+    required: true
+  redis-port:
+    description: Redis service port
+    required: true
+  redis-ssl-enabled:
+    description: Enable Redis TLS
+    required: true
+  chrome-extension-origin:
+    description: Allowed Chrome extension origin
+    required: true
+  firefox-extension-origin:
+    description: Allowed Firefox extension origin
+    required: true
+  fourth-origin:
+    description: Additional allowed origin
+    required: true
+  tls-secret:
+    description: Ingress TLS secret name
+    required: true
+  timeout:
+    description: Helm operation timeout
+    required: false
+    default: 15m
+  autoscaling-enabled:
+    description: Enable application HPAs
+    required: false
+    default: "false"
+  release-version:
+    description: Optional promoted release annotation
+    required: false
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        NAMESPACE: ${{ inputs.namespace }}
+        HOST: ${{ inputs.host }}
+        KEYCLOAK_ISSUER: ${{ inputs.keycloak-issuer }}
+        REDIS_HOST: ${{ inputs.redis-host }}
+        REDIS_PORT: ${{ inputs.redis-port }}
+        REDIS_SSL_ENABLED: ${{ inputs.redis-ssl-enabled }}
+        CHROME_EXTENSION_ORIGIN: ${{ inputs.chrome-extension-origin }}
+        FIREFOX_EXTENSION_ORIGIN: ${{ inputs.firefox-extension-origin }}
+        FOURTH_ORIGIN: ${{ inputs.fourth-origin }}
+        TLS_SECRET: ${{ inputs.tls-secret }}
+        TIMEOUT: ${{ inputs.timeout }}
+        AUTOSCALING_ENABLED: ${{ inputs.autoscaling-enabled }}
+        RELEASE_VERSION: ${{ inputs.release-version }}
+      run: |
+        arguments=(
+          upgrade --install click-to-translate deploy/helm/click-to-translate
+          --namespace "$NAMESPACE"
+          --atomic
+          --cleanup-on-fail
+          --wait
+          --timeout "$TIMEOUT"
+          --set imagePullSecrets[0].name=ghcr
+          --set-string images.backend.repository="$BACKEND_IMAGE"
+          --set-string images.backend.digest="$BACKEND_DIGEST"
+          --set-string images.gateway.repository="$GATEWAY_IMAGE"
+          --set-string images.gateway.digest="$GATEWAY_DIGEST"
+          --set-string images.lemmatizer.repository="$LEMMATIZER_IMAGE"
+          --set-string images.lemmatizer.digest="$LEMMATIZER_DIGEST"
+          --set-string images.web.repository="$WEB_IMAGE"
+          --set-string images.web.digest="$WEB_DIGEST"
+          --set backend.autoscaling.enabled="$AUTOSCALING_ENABLED"
+          --set gateway.autoscaling.enabled="$AUTOSCALING_ENABLED"
+          --set lemmatizer.autoscaling.enabled="$AUTOSCALING_ENABLED"
+          --set web.autoscaling.enabled="$AUTOSCALING_ENABLED"
+          --set-string secrets.keys.databaseUrl=database-url
+          --set-string secrets.keys.databaseUsername=database-username
+          --set-string configuration.publicUrl="https://$HOST"
+          --set-string configuration.keycloak.issuerUrl="$KEYCLOAK_ISSUER"
+          --set-string configuration.keycloak.tokenUrl="$KEYCLOAK_ISSUER/protocol/openid-connect/token"
+          --set-string configuration.keycloak.jwksUrl="$KEYCLOAK_ISSUER/protocol/openid-connect/certs"
+          --set-string configuration.redis.host="$REDIS_HOST"
+          --set configuration.redis.port="$REDIS_PORT"
+          --set configuration.redis.sslEnabled="$REDIS_SSL_ENABLED"
+          --set-string configuration.allowedOrigins[0]="https://$HOST"
+          --set-string configuration.allowedOrigins[1]="$CHROME_EXTENSION_ORIGIN"
+          --set-string configuration.allowedOrigins[2]="$FIREFOX_EXTENSION_ORIGIN"
+          --set-string configuration.allowedOrigins[3]="$FOURTH_ORIGIN"
+          --set-string ingress.host="$HOST"
+          --set-string ingress.tls.secretName="$TLS_SECRET"
+          --set-string ingress.annotations.cert-manager\.io/cluster-issuer=letsencrypt
+        )
+        if [[ -n "$RELEASE_VERSION" ]]; then
+          arguments+=(--set-string podAnnotations.click-to-translate\.io/release="$RELEASE_VERSION")
+        fi
+        helm "${arguments[@]}"

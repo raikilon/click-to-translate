@@ -51,13 +51,16 @@ jobs:
       url: https://${{ vars.PRODUCTION_HOST }}
     runs-on: ubuntu-latest
     env:
-      HELM_VERSION: 4.2.2
       NAMESPACE: click-to-translate-production
       VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           ref: v${{ inputs.version }}
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          path: .automation
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
@@ -75,84 +78,31 @@ jobs:
             echo "${component^^}_IMAGE=$image" >> "$GITHUB_ENV"
             echo "${component^^}_DIGEST=$digest" >> "$GITHUB_ENV"
           done
-      - run: |
-          curl --fail --silent --show-error --location --output helm.tar.gz "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz"
-          curl --fail --silent --show-error --location --output helm.sha256 "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz.sha256sum"
-          echo "$(cut -d ' ' -f 1 helm.sha256)  helm.tar.gz" | sha256sum --check
-          tar --extract --gzip --file helm.tar.gz
-          sudo install linux-amd64/helm /usr/local/bin/helm
-      - env:
-          KUBECONFIG_BASE64: ${{ secrets.KUBECONFIG_BASE64 }}
-        run: |
-          printf '%s' "$KUBECONFIG_BASE64" | base64 --decode > "$RUNNER_TEMP/kubeconfig.yaml"
-          echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig.yaml" >> "$GITHUB_ENV"
-      - env:
-          GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
-          GHCR_PULL_USERNAME: ${{ secrets.GHCR_PULL_USERNAME }}
-        run: |
-          kubectl --namespace "$NAMESPACE" create secret docker-registry ghcr \
-            --docker-server=ghcr.io \
-            --docker-username="$GHCR_PULL_USERNAME" \
-            --docker-password="$GHCR_PULL_TOKEN" \
-            --dry-run=client --output=yaml | kubectl apply --filename=-
-      - env:
-          CHROME_EXTENSION_ORIGIN: ${{ vars.CHROME_EXTENSION_ORIGIN }}
-          FIREFOX_EXTENSION_ORIGIN: ${{ vars.FIREFOX_EXTENSION_ORIGIN }}
-          KEYCLOAK_ISSUER: ${{ vars.PRODUCTION_KEYCLOAK_ISSUER }}
-          PRODUCTION_HOST: ${{ vars.PRODUCTION_HOST }}
-          REDIS_HOST: ${{ vars.PRODUCTION_REDIS_HOST }}
-          REDIS_PORT: ${{ vars.PRODUCTION_REDIS_PORT }}
-          REDIS_SSL_ENABLED: ${{ vars.PRODUCTION_REDIS_SSL_ENABLED }}
-        run: |
-          helm upgrade --install click-to-translate deploy/helm/click-to-translate \
-          --namespace "$NAMESPACE" \
-          --atomic \
-          --cleanup-on-fail \
-          --wait \
-          --timeout 20m \
-          --set imagePullSecrets[0].name=ghcr \
-          --set-string images.backend.repository="$BACKEND_IMAGE" \
-          --set-string images.backend.digest="$BACKEND_DIGEST" \
-          --set-string images.gateway.repository="$GATEWAY_IMAGE" \
-          --set-string images.gateway.digest="$GATEWAY_DIGEST" \
-          --set-string images.lemmatizer.repository="$LEMMATIZER_IMAGE" \
-          --set-string images.lemmatizer.digest="$LEMMATIZER_DIGEST" \
-          --set-string images.web.repository="$WEB_IMAGE" \
-          --set-string images.web.digest="$WEB_DIGEST" \
-          --set backend.autoscaling.enabled=true \
-          --set gateway.autoscaling.enabled=true \
-          --set lemmatizer.autoscaling.enabled=true \
-          --set web.autoscaling.enabled=true \
-          --set-string secrets.keys.databaseUrl=database-url \
-          --set-string secrets.keys.databaseUsername=database-username \
-          --set-string configuration.publicUrl="https://$PRODUCTION_HOST" \
-          --set-string configuration.keycloak.issuerUrl="$KEYCLOAK_ISSUER" \
-          --set-string configuration.keycloak.tokenUrl="$KEYCLOAK_ISSUER/protocol/openid-connect/token" \
-          --set-string configuration.keycloak.jwksUrl="$KEYCLOAK_ISSUER/protocol/openid-connect/certs" \
-          --set-string configuration.redis.host="$REDIS_HOST" \
-          --set configuration.redis.port="$REDIS_PORT" \
-          --set configuration.redis.sslEnabled="$REDIS_SSL_ENABLED" \
-          --set-string configuration.allowedOrigins[0]="https://$PRODUCTION_HOST" \
-          --set-string configuration.allowedOrigins[1]="$CHROME_EXTENSION_ORIGIN" \
-          --set-string configuration.allowedOrigins[2]="$FIREFOX_EXTENSION_ORIGIN" \
-          --set-string configuration.allowedOrigins[3]="https://$PRODUCTION_HOST" \
-          --set-string ingress.host="$PRODUCTION_HOST" \
-          --set-string ingress.tls.secretName=click-to-translate-production-tls \
-          --set-string ingress.annotations.cert-manager\.io/cluster-issuer=letsencrypt \
-            --set-string podAnnotations.click-to-translate\.io/release="$VERSION"
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+      - uses: ./.automation/.github/actions/install-helm
+      - uses: ./.automation/.github/actions/setup-kubernetes
         with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: web-app/package-lock.json
-      - working-directory: web-app
-        run: npm ci
-      - working-directory: web-app
-        run: npx playwright install --with-deps chromium
-      - working-directory: web-app
-        env:
-          E2E_BASE_URL: https://${{ vars.PRODUCTION_HOST }}
-        run: npm run test:e2e
+          kubeconfig-base64: ${{ secrets.KUBECONFIG_BASE64 }}
+          namespace: ${{ env.NAMESPACE }}
+          ghcr-username: ${{ secrets.GHCR_PULL_USERNAME }}
+          ghcr-token: ${{ secrets.GHCR_PULL_TOKEN }}
+      - uses: ./.automation/.github/actions/deploy-environment
+        with:
+          namespace: ${{ env.NAMESPACE }}
+          host: ${{ vars.PRODUCTION_HOST }}
+          keycloak-issuer: ${{ vars.PRODUCTION_KEYCLOAK_ISSUER }}
+          redis-host: ${{ vars.PRODUCTION_REDIS_HOST }}
+          redis-port: ${{ vars.PRODUCTION_REDIS_PORT }}
+          redis-ssl-enabled: ${{ vars.PRODUCTION_REDIS_SSL_ENABLED }}
+          chrome-extension-origin: ${{ vars.CHROME_EXTENSION_ORIGIN }}
+          firefox-extension-origin: ${{ vars.FIREFOX_EXTENSION_ORIGIN }}
+          fourth-origin: https://${{ vars.PRODUCTION_HOST }}
+          tls-secret: click-to-translate-production-tls
+          timeout: 20m
+          autoscaling-enabled: "true"
+          release-version: ${{ env.VERSION }}
+      - uses: ./.automation/.github/actions/run-e2e
+        with:
+          base-url: https://${{ vars.PRODUCTION_HOST }}
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
