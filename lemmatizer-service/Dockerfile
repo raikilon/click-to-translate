@@ -14,7 +14,11 @@ RUN pip install --no-cache-dir -r requirements.txt && \
     python -m spacy download pt_core_news_sm && \
     python -m spacy download sv_core_news_sm
 
-COPY app ./app
+RUN useradd --system --uid 10001 --create-home appuser
+
+COPY --chown=10001:10001 app ./app
+
+USER 10001
 
 EXPOSE 8000
 

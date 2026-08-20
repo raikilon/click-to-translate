@@ -16,6 +16,15 @@ function resolveGatewayHostPermissions(): string[] {
   return [`${origin}/*`];
 }
 
+function resolveExtensionVersion(): string {
+  const version = process.env.WXT_EXTENSION_VERSION?.trim() || "0.1.0";
+  if (!/^\d+(\.\d+){0,3}$/.test(version)) {
+    throw new Error("Invalid WXT_EXTENSION_VERSION");
+  }
+
+  return version;
+}
+
 export default defineConfig({
   srcDir: "src",
   manifestVersion: 3,
@@ -30,7 +39,7 @@ export default defineConfig({
     return {
       name: "Click to Translate",
       description: "Translate clicked text and save translated segments.",
-      version: "0.1.0",
+      version: resolveExtensionVersion(),
       icons: {
         "16": "icon/16.png",
         "32": "icon/32.png",

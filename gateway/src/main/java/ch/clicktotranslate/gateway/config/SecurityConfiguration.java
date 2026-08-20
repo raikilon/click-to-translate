@@ -26,7 +26,7 @@ public class SecurityConfiguration {
 			.cors(Customizer.withDefaults())
 			.authorizeHttpRequests(authorize -> authorize
 				.requestMatchers(ApiRoutes.AUTH_LOGIN, ApiRoutes.AUTH_ME, ApiRoutes.AUTH_LOGOUT, ApiRoutes.OAUTH2_ALL,
-						ApiRoutes.LOGIN_OAUTH2_ALL)
+						ApiRoutes.LOGIN_OAUTH2_ALL, "/actuator/health", "/actuator/health/**", "/actuator/info")
 				.permitAll()
 				.requestMatchers(protectedRoutesMatcher)
 				.access(routeScopeAuthorizationManager)

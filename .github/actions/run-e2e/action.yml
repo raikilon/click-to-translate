@@ -1,0 +1,25 @@
+name: Run browser end-to-end tests
+description: Install the application web workspace and execute Playwright
+inputs:
+  application-directory:
+    description: Checked-out application repository directory
+    required: true
+  base-url:
+    description: Environment URL
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+      with:
+        node-version: "24"
+        cache: npm
+        cache-dependency-path: ${{ inputs.application-directory }}/web-app/package-lock.json
+    - shell: bash
+      working-directory: ${{ inputs.application-directory }}/web-app
+      env:
+        E2E_BASE_URL: ${{ inputs.base-url }}
+      run: |
+        npm ci
+        npx playwright install --with-deps chromium
+        npm run test:e2e

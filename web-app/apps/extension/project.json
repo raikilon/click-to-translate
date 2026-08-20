@@ -55,7 +55,11 @@
     "test": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "npx --no-install tsc --noEmit -p apps/extension/tsconfig.json"
+        "cwd": "apps/extension",
+        "command": "npx --no-install wxt prepare && npx --no-install tsc --noEmit -p tsconfig.json",
+        "env": {
+          "WXT_API_BASE_URL": "https://example.invalid"
+        }
       }
     }
   }

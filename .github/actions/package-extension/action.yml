@@ -1,0 +1,33 @@
+name: Package browser extension
+description: Test and package Chrome and Firefox extension artifacts
+inputs:
+  version:
+    description: Release version
+    required: true
+  api-base-url:
+    description: Extension API base URL
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+      with:
+        node-version: "24"
+        cache: npm
+        cache-dependency-path: web-app/package-lock.json
+    - shell: bash
+      working-directory: web-app
+      env:
+        WXT_API_BASE_URL: ${{ inputs.api-base-url }}
+        WXT_EXTENSION_VERSION: ${{ inputs.version }}
+      run: |
+        npm ci
+        npm run test:extension
+        npm run zip:extension
+        npm run zip:extension:firefox
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: browser-extension-${{ inputs.version }}
+        path: web-app/apps/extension/.output/*.zip
+        retention-days: 90
+        if-no-files-found: error

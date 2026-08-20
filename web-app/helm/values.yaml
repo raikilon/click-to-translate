@@ -1,0 +1,36 @@
+container:
+  port: 8080
+  volumeMounts:
+    - name: tmp
+      mountPath: /tmp
+    - name: nginx-cache
+      mountPath: /var/cache/nginx
+    - name: nginx-run
+      mountPath: /var/run
+service:
+  port: 8080
+probes:
+  liveness:
+    path: /health/live
+    initialDelaySeconds: 5
+  readiness:
+    path: /health/ready
+    initialDelaySeconds: 2
+resources:
+  requests:
+    cpu: 25m
+    memory: 32Mi
+  limits:
+    cpu: 250m
+    memory: 128Mi
+volumes:
+  - name: tmp
+    emptyDir: {}
+  - name: nginx-cache
+    emptyDir: {}
+  - name: nginx-run
+    emptyDir: {}
+ingress:
+  paths:
+    - path: /
+      pathType: Prefix

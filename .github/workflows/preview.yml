@@ -1,0 +1,141 @@
+name: preview_artifacts
+
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - closed
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: preview-artifacts-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    outputs:
+      image_matrix: ${{ steps.detect.outputs.image-matrix }}
+      has_images: ${{ steps.detect.outputs.has-images }}
+      components: ${{ steps.detect.outputs.components }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+      - id: detect
+        uses: ./.github/actions/detect-components
+        with:
+          base-sha: ${{ github.event.pull_request.base.sha }}
+          workflow-files: .github/workflows/preview.yml .github/workflows/push_to_main.yml
+
+  images:
+    needs: changes
+    if: needs.changes.outputs.has_images == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.changes.outputs.image_matrix) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: ./.github/actions/publish-image
+        with:
+          component: ${{ matrix.component }}
+          context: ${{ matrix.context }}
+          dockerfile: ${{ matrix.dockerfile }}
+          tag-suffixes: pr-${{ github.event.pull_request.number }}-${{ github.sha }}
+          artifact-prefix: preview-image
+          retention-days: 7
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  dispatch:
+    needs:
+      - changes
+      - images
+    if: always() && needs.changes.outputs.has_images == 'true' && needs.changes.result == 'success' && needs.images.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - if: needs.changes.outputs.has_images == 'true'
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          pattern: preview-image-*-${{ github.sha }}
+          path: images
+          merge-multiple: true
+      - uses: ./.github/actions/resolve-images
+      - env:
+          COMPONENTS: ${{ needs.changes.outputs.components }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          values=$(jq --null-input \
+            --arg backend "$(sha256sum backend/helm/values.yaml | cut -d ' ' -f 1)" \
+            --arg gateway "$(sha256sum gateway/helm/values.yaml | cut -d ' ' -f 1)" \
+            --arg lemmatizer "$(sha256sum lemmatizer-service/helm/values.yaml | cut -d ' ' -f 1)" \
+            --arg web "$(sha256sum web-app/helm/values.yaml | cut -d ' ' -f 1)" \
+            '[
+              {component: "backend", path: "backend/helm/values.yaml", sha256: $backend},
+              {component: "gateway", path: "gateway/helm/values.yaml", sha256: $gateway},
+              {component: "lemmatizer", path: "lemmatizer-service/helm/values.yaml", sha256: $lemmatizer},
+              {component: "web", path: "web-app/helm/values.yaml", sha256: $web}
+            ]')
+          jq --null-input \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg sha "$HEAD_SHA" \
+            --argjson pullRequest "$PR_NUMBER" \
+            --argjson components "$COMPONENTS" \
+            --argjson values "$values" \
+            --arg backendImage "$BACKEND_IMAGE" --arg backendDigest "$BACKEND_DIGEST" \
+            --arg gatewayImage "$GATEWAY_IMAGE" --arg gatewayDigest "$GATEWAY_DIGEST" \
+            --arg lemmatizerImage "$LEMMATIZER_IMAGE" --arg lemmatizerDigest "$LEMMATIZER_DIGEST" \
+            --arg webImage "$WEB_IMAGE" --arg webDigest "$WEB_DIGEST" \
+            '{repository: $repository, sha: $sha, pull_request: $pullRequest, components: $components, values: $values, images: [
+              {component: "backend", image: $backendImage, digest: $backendDigest},
+              {component: "gateway", image: $gatewayImage, digest: $gatewayDigest},
+              {component: "lemmatizer", image: $lemmatizerImage, digest: $lemmatizerDigest},
+              {component: "web", image: $webImage, digest: $webDigest}
+            ]}' > deployment-payload.json
+      - run: |
+          jq --slurpfile payload deployment-payload.json \
+            '{event_type: "preview_requested", client_payload: $payload[0]}' \
+            > deployment-request.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: deployment-request-${{ github.run_id }}
+          path: deployment-request.json
+          retention-days: 7
+          if-no-files-found: error
+
+  cleanup:
+    if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          jq --null-input \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --argjson pullRequest "$PR_NUMBER" \
+            '{repository: $repository, pull_request: $pullRequest}' > deployment-payload.json
+      - run: |
+          jq --slurpfile payload deployment-payload.json \
+            '{event_type: "preview_cleanup_requested", client_payload: $payload[0]}' \
+            > deployment-request.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: deployment-request-${{ github.run_id }}
+          path: deployment-request.json
+          retention-days: 7
+          if-no-files-found: error

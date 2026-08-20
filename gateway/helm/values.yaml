@@ -1,0 +1,38 @@
+container:
+  port: 8080
+  volumeMounts:
+    - name: tmp
+      mountPath: /tmp
+service:
+  port: 8080
+probes:
+  liveness:
+    path: /actuator/health/liveness
+    initialDelaySeconds: 30
+  readiness:
+    path: /actuator/health/readiness
+    initialDelaySeconds: 10
+resources:
+  requests:
+    cpu: 100m
+    memory: 384Mi
+  limits:
+    cpu: 750m
+    memory: 768Mi
+volumes:
+  - name: tmp
+    emptyDir: {}
+ingress:
+  paths:
+    - path: /auth
+      pathType: Prefix
+    - path: /oauth2
+      pathType: Prefix
+    - path: /login
+      pathType: Prefix
+    - path: /segment
+      pathType: Prefix
+    - path: /translate
+      pathType: Prefix
+    - path: /vocabulary
+      pathType: Prefix
