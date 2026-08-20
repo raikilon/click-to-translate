@@ -68,6 +68,55 @@ jobs:
         with:
           component: web
 
+  preview_e2e:
+    needs:
+      - changes
+      - backend
+      - gateway
+      - lemmatizer
+      - web
+    if: >-
+      always() &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.changes.result == 'success' &&
+      (needs.changes.outputs.backend == 'true' ||
+      needs.changes.outputs.gateway == 'true' ||
+      needs.changes.outputs.lemmatizer == 'true' ||
+      needs.changes.outputs.web == 'true') &&
+      !contains(join(needs.*.result, ','), 'failure') &&
+      !contains(join(needs.*.result, ','), 'cancelled')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - id: preview
+        env:
+          PREVIEW_DOMAIN: ${{ vars.PREVIEW_DOMAIN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REVISION: ${{ github.event.pull_request.head.sha }}
+        run: |
+          short_revision=${REVISION:0:7}
+          url="https://pr-${PR_NUMBER}-${short_revision}.${PREVIEW_DOMAIN}"
+          for attempt in {1..90}; do
+            deployment=$(curl --fail --silent --show-error "${url}/deployment/deployment.json" || true)
+            if jq --exit-status --arg revision "$REVISION" '.revision == $revision' <<< "$deployment" > /dev/null 2>&1; then
+              echo "url=$url" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 10
+          done
+          exit 1
+      - uses: ./.github/actions/run-e2e
+        with:
+          application-directory: .
+          base-url: ${{ steps.preview.outputs.url }}
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: preview-e2e-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+          path: web-app/playwright-report
+          retention-days: 7
+          if-no-files-found: ignore
+
   required:
     if: always()
     needs:
@@ -76,6 +125,7 @@ jobs:
       - gateway
       - lemmatizer
       - web
+      - preview_e2e
     runs-on: ubuntu-latest
     steps:
       - env:

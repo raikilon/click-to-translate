@@ -2,68 +2,66 @@
 
 ## Repository boundary
 
-This repository owns application source code, Dockerfiles, component verification, immutable container images, extension packages, and the source-owned deployment values for each component. It does not own the shared Kubernetes templates, cluster credentials, environment hostnames, private environment overlays, preview dependencies, integration deployment, or production promotion.
+This repository owns application source, Dockerfiles, verification, immutable GHCR images, extension packages, and values coupled to application behavior.
 
-The private infrastructure repository owns OpenTofu, the reusable microservice chart, common component deployment values, environment overlays, preview lifecycle, integration delivery, production approval, and cluster access. Application workflows can only start two fixed deployment workflows through short-lived, repository-scoped GitHub App tokens.
+The private GitOps deployment repository owns the versioned shared Helm chart, component deployment configuration, environment overlays, desired state, preview lifecycle, and production promotions. Argo CD reads that repository and applies its desired state.
 
-Runtime credentials remain in Infomaniak Barbican and Kubernetes Secrets. Neither repository stores secret values in Helm values.
+The private infrastructure repository owns OpenTofu, the Infomaniak cluster, DNS, storage, cluster-wide controllers, External Secrets, and the Argo CD bootstrap. It does not change when an application version is published.
 
-## Source-owned deployment values
+Runtime credentials remain in Infomaniak Barbican and generated Kubernetes Secrets. Secret values are not committed to any repository.
 
-Each deployable component owns one values contract beside its source:
+## Source-owned values
+
+Each deployable component keeps one application contract beside its source:
 
 - `backend/helm/values.yaml`
 - `gateway/helm/values.yaml`
 - `lemmatizer-service/helm/values.yaml`
 - `web-app/helm/values.yaml`
 
-These files contain only behavior coupled to the application artifact: ports, health probes, baseline resources, required filesystem mounts, and ingress paths. Environment variables, Kubernetes Secret bindings, internal service addresses, component release names, image-pull settings, replicas, scaling policy, and public hosts remain in the private repository.
+These files contain ports, health endpoints, filesystem mounts, and other behavior coupled to the application artifact. Environment variables, Secret references, internal service addresses, release names, replicas, scaling, public hosts, and environment resources remain private deployment configuration.
 
-The private repository merges the values in this order:
+Argo CD renders each component in this order:
 
-1. Shared microservice chart defaults.
-2. The component values file from the exact application commit.
-3. The private common deployment values for that component.
-4. The private overlay for preview, integration, or production.
-5. The immutable image digest and release-specific dynamic values.
-
-Each component remains an independent Helm release. A normal release upgrades only the components listed in its release manifest, while a preview deploys all four components so unchanged services are available for end-to-end tests.
+1. Chart defaults from an exact `microservice-chart-vX.Y.Z` Git tag.
+2. Component values from the exact application commit.
+3. Stable component deployment values.
+4. Preview, integration, or production values.
+5. Generated release values and the immutable image digest.
 
 ## Pull requests
 
-`push_to_pr` selectively verifies changed components and validates each source-owned values contract. `preview_artifacts` builds preview images only for changed components, resolves unchanged components to the immutable digest behind their official `main` image, and uploads a deployment request artifact.
+`push_to_pr` verifies changed components. `preview_artifacts` publishes changed images and creates an immutable request artifact. The trusted `request_preview_deployment` workflow validates that artifact and starts only `update-preview-state.yml` in the private deployment repository.
 
-The request records the pull-request commit and SHA-256 hash of every component values file. When `preview_artifacts` completes, the trusted `request_preview_deployment` workflow definition from the default branch validates the request against that run and starts the fixed private preview workflow. The deployment workflow checks out that exact commit and rejects a values file whose hash differs.
+The private workflow writes Git desired state and has no Kubernetes credentials. Argo CD creates a commit-specific preview namespace and reconciles it. Pull-request E2E tests use the commit-specific preview URL. Closing the pull request removes its desired-state directory and Argo prunes the preview.
 
-Pull-request code never receives the deployment GitHub App private key, its short-lived token, kubeconfig, or runtime application secrets. Forked pull requests cannot request a preview deployment. Closing a pull request sends an exact cleanup request for its pull-request number.
+Each preview has a disposable PostgreSQL pod and a fresh realm on the dedicated shared preview Keycloak. Realm users, sessions, clients, roles, and claims are isolated by pull request. The single-replica preview gateway uses in-memory HTTP sessions and does not require Redis. Integration and production keep Redis-backed shared sessions.
+
+Pull-request code never receives the deployment GitHub App key, its short-lived token, cluster credentials, Barbican credentials, or runtime secrets. Forked pull requests cannot request previews.
 
 ## Main publication
 
-`push_to_main` builds only changed component images and creates a GitHub Release containing:
+`push_to_main` builds only changed images, resolves the complete immutable digest manifest, publishes the application release, and starts `update-integration-state.yml`. The deployment workflow updates Git state; Argo CD deploys integration.
 
-- The complete four-image digest manifest.
-- The exact application commit and SHA-256 hashes of all source-owned values files.
-- Browser extension packages when the web component changed.
-
-The private repository uses the changed-component list to upgrade only those integration releases. Unchanged releases keep their current image digest and running configuration.
-
-Run the workflow once with `build_all=true` before the first deployment so all four official images exist.
+Run `push_to_main` once with `build_all=true` before the first deployment so all four official images exist.
 
 ## GitHub configuration
 
-Create a GitHub App with only `Actions: write`, install it only on the private infrastructure repository, and create a `deployment-dispatch` environment in this repository. Restrict that environment to the protected `main` branch and configure these environment secrets:
+Install the deployment GitHub App only on the private deployment repository with `Actions: write`. The `deployment-dispatch` environment in this repository contains:
 
-- `DEPLOYMENT_APP_CLIENT_ID`.
-- `DEPLOYMENT_APP_PRIVATE_KEY`.
-- `DEPLOYMENT_REPOSITORY_OWNER`.
-- `DEPLOYMENT_REPOSITORY_NAME`.
+- `DEPLOYMENT_APP_CLIENT_ID`
+- `DEPLOYMENT_APP_PRIVATE_KEY`
+- `DEPLOYMENT_REPOSITORY_OWNER`
+- `DEPLOYMENT_REPOSITORY_NAME`
 
-Keep `EXTENSION_API_BASE_URL` as a repository variable with the official extension API origin. The workflow requests a short-lived installation token restricted again to the one target repository and `Actions: write`, then revokes it at the end of the job. The public workflow and logs expose the secret names and fixed workflow filenames, but not the private repository identity, GitHub App key, token, private workflow logs, or deployment configuration.
+The repository name secret must identify the private GitOps deployment repository, not the infrastructure repository. The app workflow receives a short-lived token restricted to that one repository and revokes it after dispatch.
 
-GHCR stores container images. Workflow artifacts store reports and temporary metadata. Container images are never copied into workflow artifacts.
+Keep `EXTENSION_API_BASE_URL` and `INTEGRATION_HOST` as application repository variables. GHCR stores container images; workflow artifacts store reports and temporary metadata.
+
+Set `PREVIEW_DOMAIN` as an application repository variable so the unprivileged PR workflow can calculate its commit-specific E2E URL.
 
 ## Promotion and rollback
 
-Production promotion runs only in the private repository. After integration tests pass, the private workflow records the exact application commit, values hashes, image digests, infrastructure commit, shared-chart tree, common-component-values tree, and environment-overlay trees.
+Integration deploys automatically from immutable `main` artifacts. A manual promotion workflow in the deployment repository creates a production desired-state pull request from an integration-verified release. Merging that reviewed pull request is production approval.
 
-Manual production promotion checks out those recorded application and infrastructure revisions. A rollback selects an earlier integration-verified version and does not rebuild artifacts. Database migrations must remain backward compatible or use a separately reviewed restore or forward-fix procedure.
+A rollback reverts the desired-state commit or promotes an earlier verified state. It does not rebuild images or charts. Database migrations must remain backward compatible or use a separately reviewed restore or forward-fix procedure.

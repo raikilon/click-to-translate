@@ -52,6 +52,6 @@ jobs:
           private-key: ${{ secrets.DEPLOYMENT_APP_PRIVATE_KEY }}
           repository-owner: ${{ secrets.DEPLOYMENT_REPOSITORY_OWNER }}
           repository-name: ${{ secrets.DEPLOYMENT_REPOSITORY_NAME }}
-          workflow: preview-deployment.yml
+          workflow: update-preview-state.yml
           operation: ${{ steps.request.outputs.operation }}
           payload-file: deployment-payload.json

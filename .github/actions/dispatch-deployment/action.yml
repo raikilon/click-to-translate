@@ -1,5 +1,5 @@
 name: Request private deployment workflow
-description: Start a fixed workflow in the private infrastructure repository with a short-lived token
+description: Start a fixed workflow in the private GitOps deployment repository with a short-lived token
 inputs:
   client-id:
     description: Client ID of the deployment GitHub App

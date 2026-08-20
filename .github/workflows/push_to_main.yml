@@ -141,5 +141,39 @@ jobs:
           private-key: ${{ secrets.DEPLOYMENT_APP_PRIVATE_KEY }}
           repository-owner: ${{ secrets.DEPLOYMENT_REPOSITORY_OWNER }}
           repository-name: ${{ secrets.DEPLOYMENT_REPOSITORY_NAME }}
-          workflow: integration-deployment.yml
+          workflow: update-integration-state.yml
           payload-file: deployment-payload.json
+      - id: integration
+        env:
+          INTEGRATION_HOST: ${{ vars.INTEGRATION_HOST }}
+          REVISION: ${{ github.sha }}
+        run: |
+          url="https://${INTEGRATION_HOST}"
+          for attempt in {1..120}; do
+            deployment=$(curl --fail --silent --show-error "${url}/deployment/deployment.json" || true)
+            if jq --exit-status --arg revision "$REVISION" '.revision == $revision' <<< "$deployment" > /dev/null 2>&1; then
+              echo "url=$url" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 10
+          done
+          exit 1
+      - uses: ./.github/actions/run-e2e
+        with:
+          application-directory: .
+          base-url: ${{ steps.integration.outputs.url }}
+      - uses: ./.github/actions/dispatch-deployment
+        with:
+          client-id: ${{ secrets.DEPLOYMENT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DEPLOYMENT_APP_PRIVATE_KEY }}
+          repository-owner: ${{ secrets.DEPLOYMENT_REPOSITORY_OWNER }}
+          repository-name: ${{ secrets.DEPLOYMENT_REPOSITORY_NAME }}
+          workflow: verify-integration-state.yml
+          payload-file: deployment-payload.json
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: integration-e2e-${{ github.sha }}
+          path: web-app/playwright-report
+          retention-days: 30
+          if-no-files-found: ignore
