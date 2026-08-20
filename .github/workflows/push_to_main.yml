@@ -116,9 +116,30 @@ jobs:
         run: |
           jq --arg repository "$GITHUB_REPOSITORY" '. + {repository: $repository}' \
             "release/release-${VERSION}.json" > deployment-payload.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: integration-deployment-request-${{ github.run_id }}
+          path: deployment-payload.json
+          retention-days: 7
+          if-no-files-found: error
+
+  request_integration_deployment:
+    needs: release
+    environment: deployment-dispatch
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: integration-deployment-request-${{ github.run_id }}
       - uses: ./.github/actions/dispatch-deployment
         with:
-          repository: ${{ vars.DEPLOYMENT_REPOSITORY }}
-          event-type: integration_requested
+          client-id: ${{ secrets.DEPLOYMENT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DEPLOYMENT_APP_PRIVATE_KEY }}
+          repository-owner: ${{ secrets.DEPLOYMENT_REPOSITORY_OWNER }}
+          repository-name: ${{ secrets.DEPLOYMENT_REPOSITORY_NAME }}
+          workflow: integration-deployment.yml
           payload-file: deployment-payload.json
-          token: ${{ secrets.DEPLOYMENT_REPOSITORY_TOKEN }}

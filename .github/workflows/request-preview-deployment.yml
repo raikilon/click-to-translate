@@ -1,4 +1,4 @@
-name: dispatch_preview
+name: request_preview_deployment
 
 on:
   workflow_run:
@@ -12,8 +12,9 @@ permissions:
   contents: read
 
 jobs:
-  dispatch:
+  request:
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'pull_request'
+    environment: deployment-dispatch
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -37,14 +38,20 @@ jobs:
           if [[ "$event_type" == "preview_requested" ]]; then
             sha=$(jq --raw-output '.client_payload.sha' request/deployment-request.json)
             if [[ "$sha" != "$EXPECTED_SHA" ]]; then exit 1; fi
-          elif [[ "$event_type" != "preview_cleanup_requested" ]]; then
+            operation=deploy
+          elif [[ "$event_type" == "preview_cleanup_requested" ]]; then
+            operation=cleanup
+          else
             exit 1
           fi
-          echo "event-type=$event_type" >> "$GITHUB_OUTPUT"
+          echo "operation=$operation" >> "$GITHUB_OUTPUT"
           jq '.client_payload' request/deployment-request.json > deployment-payload.json
       - uses: ./.github/actions/dispatch-deployment
         with:
-          repository: ${{ vars.DEPLOYMENT_REPOSITORY }}
-          event-type: ${{ steps.request.outputs.event-type }}
+          client-id: ${{ secrets.DEPLOYMENT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DEPLOYMENT_APP_PRIVATE_KEY }}
+          repository-owner: ${{ secrets.DEPLOYMENT_REPOSITORY_OWNER }}
+          repository-name: ${{ secrets.DEPLOYMENT_REPOSITORY_NAME }}
+          workflow: preview-deployment.yml
+          operation: ${{ steps.request.outputs.operation }}
           payload-file: deployment-payload.json
-          token: ${{ secrets.DEPLOYMENT_REPOSITORY_TOKEN }}

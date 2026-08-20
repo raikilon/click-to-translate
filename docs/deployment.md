@@ -4,7 +4,7 @@
 
 This repository owns application source code, Dockerfiles, component verification, immutable container images, extension packages, and the source-owned deployment values for each component. It does not own the shared Kubernetes templates, cluster credentials, environment hostnames, private environment overlays, preview dependencies, integration deployment, or production promotion.
 
-The private `click-to-translate-infrastructure` repository owns OpenTofu, the reusable microservice chart, common component deployment values, environment overlays, preview lifecycle, integration delivery, production approval, and cluster access. Application workflows communicate with it through authenticated repository dispatch events.
+The private infrastructure repository owns OpenTofu, the reusable microservice chart, common component deployment values, environment overlays, preview lifecycle, integration delivery, production approval, and cluster access. Application workflows can only start two fixed deployment workflows through short-lived, repository-scoped GitHub App tokens.
 
 Runtime credentials remain in Infomaniak Barbican and Kubernetes Secrets. Neither repository stores secret values in Helm values.
 
@@ -33,9 +33,9 @@ Each component remains an independent Helm release. A normal release upgrades on
 
 `push_to_pr` selectively verifies changed components and validates each source-owned values contract. `preview_artifacts` builds preview images only for changed components, resolves unchanged components to the immutable digest behind their official `main` image, and uploads a deployment request artifact.
 
-The request records the pull-request commit and SHA-256 hash of every component values file. The trusted `dispatch_preview` workflow runs from the default branch, validates the request against the triggering workflow, and dispatches it to the private repository. The deployment workflow checks out that exact commit and rejects a values file whose hash differs.
+The request records the pull-request commit and SHA-256 hash of every component values file. When `preview_artifacts` completes, the trusted `request_preview_deployment` workflow definition from the default branch validates the request against that run and starts the fixed private preview workflow. The deployment workflow checks out that exact commit and rejects a values file whose hash differs.
 
-Pull-request code never receives the private-repository dispatch token, kubeconfig, or runtime application secrets. Forked pull requests cannot request a preview deployment. Closing a pull request dispatches an exact cleanup request for its pull-request number.
+Pull-request code never receives the deployment GitHub App private key, its short-lived token, kubeconfig, or runtime application secrets. Forked pull requests cannot request a preview deployment. Closing a pull request sends an exact cleanup request for its pull-request number.
 
 ## Main publication
 
@@ -51,13 +51,14 @@ Run the workflow once with `build_all=true` before the first deployment so all f
 
 ## GitHub configuration
 
-Configure these application repository values:
+Create a GitHub App with only `Actions: write`, install it only on the private infrastructure repository, and create a `deployment-dispatch` environment in this repository. Restrict that environment to the protected `main` branch and configure these environment secrets:
 
-- Repository variable `DEPLOYMENT_REPOSITORY` with `raikilon/click-to-translate-infrastructure`.
-- Repository variable `EXTENSION_API_BASE_URL` with the official extension API origin.
-- Repository secret `DEPLOYMENT_REPOSITORY_TOKEN`.
+- `DEPLOYMENT_APP_CLIENT_ID`.
+- `DEPLOYMENT_APP_PRIVATE_KEY`.
+- `DEPLOYMENT_REPOSITORY_OWNER`.
+- `DEPLOYMENT_REPOSITORY_NAME`.
 
-`DEPLOYMENT_REPOSITORY_TOKEN` should be a short-lived GitHub App token when available. A fine-grained token restricted to the private infrastructure repository and permission to create repository dispatch events is acceptable initially. It must not grant cluster, package-publish, or organization-administration access.
+Keep `EXTENSION_API_BASE_URL` as a repository variable with the official extension API origin. The workflow requests a short-lived installation token restricted again to the one target repository and `Actions: write`, then revokes it at the end of the job. The public workflow and logs expose the secret names and fixed workflow filenames, but not the private repository identity, GitHub App key, token, private workflow logs, or deployment configuration.
 
 GHCR stores container images. Workflow artifacts store reports and temporary metadata. Container images are never copied into workflow artifacts.
 
